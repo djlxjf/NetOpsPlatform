@@ -8,6 +8,13 @@ function esc(v) {
     .replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 }
 
+// 类名白名单：设备状态等外部可控字段（来自导入的房间 JSON，未校验 devices 元素）
+// 直接拼入 class 属性，非白名单字符（引号/尖括号）可闭合属性注入事件处理器，
+// 必须按白名单拦截（对比同函数其余字段已用 esc() 转义，独 st 漏网）。
+function safeCls(v, fb) {
+  return /^[A-Za-z0-9_-]{1,20}$/.test(v) ? v : fb;
+}
+
 // UI 控制器：绑定 DOM、更新信息面板 / 状态 / 悬停提示 / 提示气泡
 // root 为元素查找容器（shadow 集成时为 shadowRoot）；
 // rectRoot 为坐标换算基准元素（shadow 集成时为宿主元素——shadowRoot 无
@@ -118,14 +125,14 @@ export class UIController {
       <div class="dev-row">
         <span class="dev-u">${d.u != null ? esc(d.u) + 'U' : '—'}</span>
         <span class="dev-name">${esc(d.n || '设备')}</span>
-        <span class="dev-st st-${d.st || 'online'}">${devStLabel[d.st] || '在线'}</span>
+        <span class="dev-st st-${safeCls(d.st, 'online')}">${devStLabel[d.st] || '在线'}</span>
       </div>`).join('');
     this.el.infoBody.innerHTML = `
       <div class="row"><span>编号</span><b>${esc(rack.id)}</b></div>
       <div class="row"><span>类型</span><b>${esc(TYPE_LABEL[rack.type] || rack.type)}</b></div>
       <div class="row"><span>坐标</span><b data-f="coord">X ${rack.x.toFixed(1)} · Z ${rack.z.toFixed(1)}</b></div>
       <div class="row"><span>朝向</span><b data-f="rot">${(((rack.rotationY || 0) * 180 / Math.PI) % 360 + 360) % 360}°</b></div>
-      <div class="row"><span>状态</span><b class="st-${rack.status}">${esc(STATUS_LABEL[rack.status] || rack.status)}</b></div>
+      <div class="row"><span>状态</span><b class="st-${safeCls(rack.status, 'normal')}">${esc(STATUS_LABEL[rack.status] || rack.status)}</b></div>
       <div class="row"><span>温度</span><b>${rack.temp.toFixed(1)} °C</b></div>
       <div class="row"><span>密度</span><b>${rack.density.toFixed(0)} %</b></div>
       <div class="dev-head"><span>已上架设备</span><b data-f="devCount">${devs.length} 台</b></div>
@@ -190,7 +197,7 @@ export class UIController {
     this.el.info.classList.remove('hidden');
     const stMap = { normal: '正常', warning: '告警', fault: '故障', offline: '离线', alert: '告警' };
     const st = dv.st || 'normal';
-    const stLabel = stMap[st] || st;
+    const stLabel = stMap[st] || '未知';
     const kindMap = {
       switch: '交换机', firewall: '防火墙', router: '路由器', compute: '计算服务器',
       storage: '存储服务器', patch: '配线架', fiber: '光纤盘', pdu: 'PDU', kvm: 'KVM', lb: '负载均衡',
@@ -200,7 +207,7 @@ export class UIController {
       <div class="row"><span>名称</span><b>${String(dv.n || kind).replace(/[<>&]/g, '')}</b></div>
       <div class="row"><span>类型</span><b>${kind}</b></div>
       <div class="row"><span>高度</span><b>${dv.u != null ? dv.u : (dv.h != null ? dv.h : '—')} U</b></div>
-      <div class="row"><span>状态</span><b class="st-${st}">${stLabel}</b></div>
+      <div class="row"><span>状态</span><b class="st-${safeCls(st, 'normal')}">${stLabel}</b></div>
       <div class="row"><span>端口</span><b>${dv.ports != null ? dv.ports : '—'}</b></div>`;
     this._notifyInfoVis(true);
   }

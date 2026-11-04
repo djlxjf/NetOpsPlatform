@@ -120,6 +120,23 @@ export const useIPPoolStore = defineStore('ipPool', () => {
     const pool = ipPools.value.find(p => p.id === poolId)
     if (!pool) return null
 
+    // 校验 IP 合法性（本文件已提供 isValidIP，此前未使用 —— c5.2 L119-150）
+    const ip = allocation?.ip
+    if (!ip || !isValidIP(ip)) {
+      logger.error('[ipPool] 分配失败：非法 IP 地址', ip)
+      return null
+    }
+    // 查重：网关 / 已分配静态 / 已分配动态 均视为占用
+    const usedIps = new Set([
+      pool.gateway,
+      ...pool.static.map(a => a.ip),
+      ...pool.dynamic.map(a => a.ip)
+    ])
+    if (usedIps.has(ip)) {
+      logger.error('[ipPool] 分配失败：IP 已被占用', ip)
+      return null
+    }
+
     const newAllocation = {
       id: Date.now().toString(),
       poolId,
@@ -237,19 +254,50 @@ export const useIPPoolStore = defineStore('ipPool', () => {
   })
 
   // 辅助函数
+  // 将子网掩码转为可用主机数：统计掩码中置位的位数得到前缀长度 prefix，
+  // 可用主机数 = 2^(32 - prefix) - 2（减去网络地址和广播地址）。
+  // 原实现把四段当作 256 进制整数累加，导致 /24 返回约 42 亿、getAvailableIPs 进入数十亿次循环使浏览器假死。
   function calculateTotal(mask) {
+    if (!mask || typeof mask !== 'string') return 0
     const parts = mask.split('.')
-    let total = 0
-    parts.forEach(part => {
-      total = total * 256 + parseInt(part)
-    })
-    return total - 2 // 减去网络地址和广播地址
+    if (parts.length !== 4) return 0
+    let prefix = 0
+    for (const part of parts) {
+      const n = parseInt(part, 10)
+      if (isNaN(n) || n < 0 || n > 255) return 0
+      let v = n
+      while (v > 0) {
+        prefix += v & 1
+        v >>= 1
+      }
+    }
+    // 至少留 2 位给主机（/30 最小），过大/过小均视为非法
+    if (prefix < 2 || prefix > 30) return 0
+    return Math.pow(2, 32 - prefix) - 2
   }
 
+  // 按索引生成 IP，正确处理第四/三段进位，避免产生 192.168.10.300 类非法地址
   function generateIP(network, index) {
     const parts = network.split('.')
-    parts[3] = parseInt(parts[3]) + index
-    return parts.join('.')
+    if (parts.length !== 4) return null
+    let first = parseInt(parts[0], 10)
+    let second = parseInt(parts[1], 10)
+    let third = parseInt(parts[2], 10)
+    let fourth = parseInt(parts[3], 10) + index
+    while (fourth > 255) {
+      fourth -= 256
+      third += 1
+    }
+    while (third > 255) {
+      third -= 256
+      second += 1
+    }
+    while (second > 255) {
+      second -= 256
+      first += 1
+    }
+    if (first > 255 || fourth < 0) return null
+    return `${first}.${second}.${third}.${fourth}`
   }
 
   function isValidIP(ip) {

@@ -220,6 +220,7 @@ export class RackSystem {
     this._syncHighlights();
     for (const r of list || []) {
       if (!RACK[r.type]) continue;
+      const id = r.id != null ? String(r.id) : this._nextId();
       const type = r.type;
       const density = Number(r.density) || 50;
       // B6：机柜传感器数据。功率按类型派生（服务器柜随负载升高），缺失时给合理默认值
@@ -227,7 +228,9 @@ export class RackSystem {
         || (type === 'server' ? Math.round(2 + (Math.min(100, density) / 100) * 4)
           : (type === 'ac' ? 3 : 0));
       this.racks.push({
-        id: r.id || this._nextId(),
+        id,
+        // 机柜名称：规划/管理界面展示用；缺省回退到 id（RK 编号），保证有可读名称
+        name: r.name != null ? String(r.name) : id,
         type,
         x: Number(r.x) || 0,
         z: Number(r.z) || 0,
@@ -481,6 +484,26 @@ export class RackSystem {
     if (this._billboardTex && typeof this._billboardTex.dispose === 'function') {
       try { this._billboardTex.dispose(); } catch (_) { /* 忽略 */ }
       this._billboardTex = null;
+    }
+    // P2-5-3 补充：精细模型模板缓存（_tplCache）持有每模板私有几何/材质，
+    // 模板不入场景、仅 clone 入场景，场景遍历释放不会触及它。Vue 路由反复进出
+    // 3D 模块时若不在此释放，每组模板的 WebGL buffer 永久泄漏（JS 引用可 GC，
+    // GPU 资源不会自动回收）。逐模板遍历释放几何与材质。
+    if (this._tplCache) {
+      for (const tpl of this._tplCache.values()) {
+        try {
+          if (tpl && typeof tpl.traverse === 'function') {
+            tpl.traverse((o) => {
+              if (o.geometry && typeof o.geometry.dispose === 'function') o.geometry.dispose();
+              const m = o.material;
+              if (Array.isArray(m)) m.forEach((mm) => { if (mm && typeof mm.dispose === 'function') mm.dispose(); });
+              else if (m && typeof m.dispose === 'function') m.dispose();
+            });
+          }
+        } catch (_) { /* 忽略单个模板释放失败 */ }
+      }
+      this._tplCache.clear();
+      this._tplCache = null;
     }
   }
 
@@ -1200,8 +1223,9 @@ export class RackSystem {
         const devices = type === 'server' ? genCabinetDevices(Math.random) : null;
         const density = 40 + Math.floor(Math.random() * 40);
         const power = Math.round(2 + (Math.min(100, density) / 100) * 4);
+        const id = this._nextId();
         const rack = {
-          id: this._nextId(), type, x, z, rotationY: 0,
+          id, name: id, type, x, z, rotationY: 0,
           // 整改 G-HVAC-12（补漏）：此前写死 22+随机×8，与启动期 rackInletTemp 的
           // 确定性推导并行存在两套口径——启动生成的柜按真实负荷模型、手动新增的
           // 柜按随机数，温度着色与超温告警因此互相矛盾。服务器柜统一走注入模型。
@@ -1242,8 +1266,9 @@ export class RackSystem {
       const devices = genCabinetDevices(Math.random);
       const density = 40 + Math.floor(Math.random() * 40);
       const power = Math.round(2 + (Math.min(100, density) / 100) * 4);
+      const id = this._nextId();
       const rack = {
-        id: this._nextId(), type: 'server', x, z, rotationY: rotY,
+        id, name: id, type: 'server', x, z, rotationY: rotY,
         // 同单点摆放：批量新增也必须走真实进风温度模型（口径统一）
         temp: this.inletTempFn ? this.inletTempFn(power) : 22 + Math.floor(Math.random() * 8),
         density,
@@ -1667,7 +1692,8 @@ export class RackSystem {
   }
 
   findById(id) {
-    return this.racks.find((r) => r.id.toUpperCase() === id.toUpperCase()) || null;
+    const key = String(id == null ? '' : id).toUpperCase();
+    return this.racks.find((r) => String(r.id == null ? '' : r.id).toUpperCase() === key) || null;
   }
 
   /**
@@ -1686,18 +1712,27 @@ export class RackSystem {
   // 导出可持久化的纯数据
   toPlain() {
     return this.racks.map((r) => ({
-      id: r.id, type: r.type, x: +r.x.toFixed(3), z: +r.z.toFixed(3),
+      id: r.id, name: r.name || r.id, type: r.type, x: +r.x.toFixed(3), z: +r.z.toFixed(3),
       rotationY: r.rotationY, temp: r.temp, density: r.density,
       humidity: r.humidity, power: r.power, status: r.status,
       devices: r.devices || null,
     }));
   }
 
+  // 故障演练场景的「演示状态」：被选中机柜在演练叙事中显示为 fault，
+  // 但绝不改写真实 rack.status（避免污染存档/真实监控口径）。着色、状态栏、
+  // 悬停提示统一经此取数，保证「红点 ↔ 读数 ↔ 提示」三者一致。
+  demoStatusOf(rack) {
+    if (this.scenario === 'fault' && this._faultDemo && this._faultDemo.has(rack.id)) return 'fault';
+    return rack.status;
+  }
+
   stats() {
     const s = { total: this.racks.length, normal: 0, warning: 0, fault: 0, ac: 0, power: 0, ups: 0, fire: 0 };
     for (const r of this.racks) {
-      if (r.status === 'normal') s.normal++;
-      else if (r.status === 'warning') s.warning++;
+      const st = this.demoStatusOf(r);
+      if (st === 'normal') s.normal++;
+      else if (st === 'warning') s.warning++;
       else s.fault++;
       if (r.type === 'ac') s.ac++;
       else if (r.type === 'power') s.power++;
@@ -1756,7 +1791,13 @@ export class RackSystem {
         }
         if (o.temp != null && Number.isFinite(t) && rack.temp !== t) { rack.temp = t; n++; }
         if (o.humidity != null && Number.isFinite(h) && rack.humidity !== h) { rack.humidity = h; n++; }
-        if (o.status && rack.status !== o.status) { rack.status = o.status; n++; }
+        if (o.status && rack.status !== o.status) {
+          // 与 applyStatusMap 对齐：外部状态归一为 normal/warning/fault 三态，
+          // 避免异常字符串使 stats()/STATUS_LABEL/着色分支全部失配（原样赋值漏洞）
+          rack.status = (o.status === 'fault' || o.status === 'critical' || o.status === 'error')
+            ? 'fault' : (o.status === 'warning' || o.status === 'warn') ? 'warning' : 'normal';
+          n++;
+        }
       } else if (rack._ingestBase) {
         const b = rack._ingestBase;
         if (rack.temp !== b.temp) { rack.temp = b.temp; n++; }

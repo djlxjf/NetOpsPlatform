@@ -27,6 +27,9 @@ export class NetworkToolsWeb {
       clearTimeout(id)
       return { open: true, port }
     } catch {
+      // 6.7 发现：abort 分支（及网络错误分支）未清除 setTimeout(id)，
+      // 会泄漏一个最长 timeout 毫秒的空计时器；此处显式清除。
+      clearTimeout(id)
       return { open: false, port }
     }
   }

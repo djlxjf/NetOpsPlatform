@@ -186,18 +186,20 @@ export function seedDefaultDataCenter(dims, opts = {}) {
   // 配电柜 / UPS 仍留在 -X 端部 Z 中部，与空调错开 Z 位置，互不重叠
   // （判据同 racks.js:_halfExtents，两柜 |dx| < hx_a+hx_b-0.05 且 |dz| < hz_a+hz_b-0.05 才重叠）。
   const endX = x0 - rowGap * 0.9 - aisle;
+  // 端部基础设施沿 -X 端墙均布：z 坐标按机柜阵列半进深 z0 等比缩放（而非硬编码常量），
+  // 使不同进深房间都落在端部检修通道内、贴近机柜阵列两侧；小房间由 clampAll 钳回。
   const infra = [
-    { type: 'ac', x: endX, z: -7.2, rotationY: Math.PI / 2 },
-    { type: 'ac', x: endX, z: -2.4, rotationY: Math.PI / 2 },
-    { type: 'ac', x: endX, z: 2.4, rotationY: Math.PI / 2 },
-    { type: 'ac', x: endX, z: 7.2, rotationY: Math.PI / 2 },
+    { type: 'ac', x: endX, z: z0 * 0.95, rotationY: Math.PI / 2 },
+    { type: 'ac', x: endX, z: z0 * 0.32, rotationY: Math.PI / 2 },
+    { type: 'ac', x: endX, z: z0 * -0.32, rotationY: Math.PI / 2 },
+    { type: 'ac', x: endX, z: z0 * -0.95, rotationY: Math.PI / 2 },
     { type: 'power', x: endX, z: 0, rotationY: 0 },
     { type: 'ups', x: endX, z: z0 * 0.5, rotationY: 0 },
     // 柜式七氟丙烷：布置在对侧（+X）端墙，正面（+Z）转 -X 面向房间内部。
     // 气体灭火装置按防护区两端对称布置是工程惯例，也与空调分列房间两侧，
     // 避免端部设备过度集中。
-    { type: 'cylinder', x: -endX, z: -3.0, rotationY: -Math.PI / 2 },
-    { type: 'cylinder', x: -endX, z: 3.0, rotationY: -Math.PI / 2 },
+    { type: 'cylinder', x: -endX, z: z0 * 0.4, rotationY: -Math.PI / 2 },
+    { type: 'cylinder', x: -endX, z: z0 * -0.4, rotationY: -Math.PI / 2 },
   ];
   for (const it of infra) {
     racks.push({

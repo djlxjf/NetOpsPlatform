@@ -28,6 +28,9 @@ export const TOP_MARGIN_HEIGHT = 36
 export const BOTTOM_MARGIN_HEIGHT = 22
 export const FEET_HEIGHT = 30         // 支撑脚调整
 export const BOTTOM_FOOTER_HEIGHT = 0 // 底部信息主栏已移除（不再超出机柜）
+
+// 跨调用递增的回退 id 序号（模块级，避免函数每次调用都从 0 重置导致同毫秒内 id 重复串台）
+let fallbackSeq = 0
 export const SVG_WIDTH = LEFT_LABEL_WIDTH + CABINET_BODY_WIDTH + 30
 
 // RJ45/SFP 端口尺寸
@@ -831,10 +834,8 @@ export function transformPatchDevices(cabinet, allDevices) {
   if (!cabinet || !cabinet.patchItems) return []
   const items = cabinet.patchItems || []
   const result = []
-  // 无 id 配线设备的回退 id 生成计数器：
-  // 早期用 Date.now()，同一毫秒内新增多个无 id 设备会得到完全相同的 id，
-  // 导致后续按 id 查找/删除串台。改用「时间戳 + 递增序号」保证本次转换内唯一。
-  let fallbackSeq = 0
+  // 无 id 配线设备的回退 id 生成计数器已在模块级声明（fallbackSeq），
+  // 使用「时间戳 + 跨调用递增序号」保证多次转换调用间也唯一，避免同毫秒内 id 重复串台。
 
   items.forEach((item) => {
     let deviceType = 'server'

@@ -27,7 +27,10 @@ describe('config.heat / 状态色', () => {
   it('heat 随温度单调偏红', () => {
     const cold = heat(0)
     const hot = heat(1)
-    assert.ok(cold instanceof THREE.Color)
+    // 注意：three 在原生 node 解析下可能与消费侧解析为不同实例，
+    // 故用 isColor 标志判定（语义等价），避免 instanceof 跨实例误判。
+    assert.ok(cold && cold.isColor === true)
+    assert.ok(hot && hot.isColor === true)
     assert.ok(hot.r >= cold.r) // 高温端红通道更高
   })
   it('STATUS_LABEL / TYPE_LABEL / STATUS_COLOR_NUM 三处真源一致', () => {

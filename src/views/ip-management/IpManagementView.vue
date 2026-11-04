@@ -267,10 +267,10 @@
 
     <!-- 新增/编辑 IP 弹窗 -->
     <el-dialog v-model="dialogVisible" :title="editingId ? '编辑 IP' : '新增 IP'" width="560px" append-to-body>
-      <el-form :model="form" label-width="90px">
+      <el-form ref="ipFormRef" :model="form" :rules="ipRules" label-width="90px">
         <el-row :gutter="16">
           <el-col :span="12">
-            <el-form-item label="IP 地址" required>
+            <el-form-item label="IP 地址" prop="ip" required>
               <el-input v-model="form.ip" placeholder="192.168.1.100" />
             </el-form-item>
           </el-col>
@@ -377,6 +377,14 @@ const pagedLedger = computed(() => {
 // 新增 / 编辑 IP
 const dialogVisible = ref(false)
 const editingId = ref(null)
+const ipFormRef = ref(null)
+// 前端表单校验（数据层 addRecord/updateRecord 仍有兜底，此处提前拦截明显非法输入）
+const ipRules = {
+  ip: [
+    { required: true, message: '请输入 IP 地址', trigger: 'blur' },
+    { pattern: /^(\d{1,3}\.){3}\d{1,3}$/, message: 'IP 格式不正确', trigger: 'blur' }
+  ]
+}
 const form = ref({ ip: '', mac: '', hostname: '', deviceType: 'PC', location: '', owner: '', status: '已占用', remark: '' })
 
 function openAddDialog() {
@@ -389,8 +397,12 @@ function openEditDialog(row) {
   form.value = { ...row }
   dialogVisible.value = true
 }
-function handleSave() {
-  if (!form.value.ip.trim()) { ElMessage.warning('请输入 IP 地址'); return }
+async function handleSave() {
+  try {
+    await ipFormRef.value?.validate()
+  } catch {
+    return
+  }
   if (editingId.value) {
     const res = ipStore.updateRecord(editingId.value, form.value)
     if (res?.success) { ElMessage.success('已更新'); dialogVisible.value = false }
@@ -421,7 +433,17 @@ function openSubnetDialog(row) {
   subnetDialogVisible.value = true
 }
 function handleSaveSubnet() {
-  if (!subnetForm.value.cidr.trim()) { ElMessage.warning('请输入 CIDR 网段'); return }
+  const cidr = subnetForm.value.cidr.trim()
+  if (!cidr) { ElMessage.warning('请输入 CIDR 网段'); return }
+  // CIDR 格式校验，避免非法网段污染网段下拉选项
+  const m = cidr.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})\/(\d{1,2})$/)
+  if (!m || m.slice(1, 5).some(o => Number(o) > 255) || Number(m[5]) > 32) {
+    ElMessage.warning('CIDR 格式不合法，应为如 192.168.1.0/24'); return
+  }
+  // 查重：新增时同网段不允许重复添加
+  if (!subnetEditingId.value && ipStore.subnets.some(s => s.cidr === cidr)) {
+    ElMessage.warning('该网段已存在'); return
+  }
   if (subnetEditingId.value) {
     const res = ipStore.updateSubnet(subnetEditingId.value, subnetForm.value)
     if (res?.success) { ElMessage.success('已更新'); subnetDialogVisible.value = false }

@@ -418,7 +418,7 @@ import { useDeviceStore, useDeviceLibStore, useCabinetStore } from '../stores'
 import { usePortStateStore } from '../stores/portState'
 import { resolvePortName, resolveRemotePortName, standardPortName, findPatchItemById } from '../utils/portNaming.js'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { InfoFilled, Connection } from '@element-plus/icons-vue'
+import { InfoFilled } from '@element-plus/icons-vue'
 
 const props = defineProps({
   device: {
@@ -475,6 +475,10 @@ const portConnectForm = ref({
 const showAddPortDialog = ref(false)
 const addPortForm = ref({ portType: 'ethernet', name: '' })
 const currentPanelMode = ref(props.panelMode || 'front')
+// 自定义面板相关状态（saveCustomPanel 依赖，原先缺失定义会导致 ReferenceError）
+const customPanelJson = ref('')
+const customPanelData = ref(null)
+const showCustomPanelDialog = ref(false)
 
 // 计算属性：对话框显示状态
 const dialogVisible = computed({
@@ -496,13 +500,13 @@ watch(() => props.panelMode, (newMode) => {
   }
 })
 
-// 监听端口状态变化（连线增删），自动刷新端口连接状态
-// 注：新版拓扑连线派生自 portStateStore，故只需监听 connections 即可
-watch(() => portStateStore.connections.length, () => {
+// 监听端口状态变化（连线增删/编辑），自动刷新端口连接状态
+// 注：新版拓扑连线派生自 portStateStore；用 deep 监听以覆盖"一增一删"长度不变的情况
+watch(() => portStateStore.connections, () => {
   if (props.device) {
     loadDevicePorts(props.device)
   }
-})
+}, { deep: true })
 
 // 是否为服务器设备
 const isServerDevice = computed(() => {
@@ -671,8 +675,8 @@ const backPanelMgmtPorts = computed(() => {
   const deviceId = props.device?.id
   if (deviceId) {
     ports.forEach(p => {
-      p.connected = checkPortConnected(deviceId, p.name)
-      const info = getPortRemoteInfo(deviceId, p.name)
+      p.connected = checkPortConnected(deviceId, p.id)
+      const info = getPortRemoteInfo(deviceId, p.id)
       if (info) {
         p.connectDeviceName = info.connectDeviceName
         p.connectPortName = info.connectPortName
@@ -712,8 +716,8 @@ const backPanelEthPorts = computed(() => {
   // 根据设备连接状态更新
   if (deviceId) {
     ports.forEach(p => {
-      p.connected = checkPortConnected(deviceId, p.name)
-      const info = getPortRemoteInfo(deviceId, p.name)
+      p.connected = checkPortConnected(deviceId, p.id)
+      const info = getPortRemoteInfo(deviceId, p.id)
       if (info) {
         p.connectDeviceName = info.connectDeviceName
         p.connectPortName = info.connectPortName
@@ -750,8 +754,8 @@ const backPanelSfpPorts = computed(() => {
   // 根据设备连接状态更新
   if (deviceId) {
     ports.forEach(p => {
-      p.connected = checkPortConnected(deviceId, p.name)
-      const info = getPortRemoteInfo(deviceId, p.name)
+      p.connected = checkPortConnected(deviceId, p.id)
+      const info = getPortRemoteInfo(deviceId, p.id)
       if (info) {
         p.connectDeviceName = info.connectDeviceName
         p.connectPortName = info.connectPortName
@@ -914,12 +918,6 @@ function loadDevicePorts(device) {
   })
 }
 
-// 方法：切换面板模式
-function togglePanelMode(mode) {
-  currentPanelMode.value = mode
-  emit('toggle-panel-mode', mode)
-}
-
 // 方法：端口点击（复制机柜逻辑）
 function onPortClick(port) {
   if (!port || !port.connectable) return
@@ -985,25 +983,6 @@ function openEditConnection(port) {
     remoteUPosition: remoteCabinet.uPosition
   }
   editConnectionVisible.value = true
-}
-
-async function saveConnectionEdit() {
-  try {
-    const result = await portStateStore.updateCableType(
-      editConnectionData.value.connectionId,
-      editConnectionData.value.cableType
-    )
-    if (result.success) {
-      ElMessage.success(result.message)
-      editConnectionVisible.value = false
-      portStateStore.clearDevicePortCache(editConnectionData.value.deviceId)
-      portStateStore.clearDevicePortCache(editConnectionData.value.remoteDeviceId)
-    } else {
-      ElMessage.error(result.message)
-    }
-  } catch (e) {
-    ElMessage.error('保存失败：' + e.message)
-  }
 }
 
 async function disconnectConnection() {
@@ -1159,58 +1138,6 @@ function openPortConnect(port) {
   }
 
   portConnectVisible.value = true
-}
-
-// 方法：保存端口名称
-function savePortNames() {
-  const updatedPorts = devicePanelPorts.value.map(p => ({
-    ...p,
-    customName: portNameEdits.value[p.id] || p.name
-  }))
-  devicePanelPorts.value = updatedPorts
-  
-  // 保存到设备数据中
-  const device = props.device
-  if (device) {
-    const portNames = {}
-    updatedPorts.forEach(p => {
-      if (p.customName && p.customName !== p.name) {
-        portNames[p.id] = p.customName
-      }
-    })
-    // 触发保存事件
-    emit('save-port-names', portNames)
-  }
-  
-  portEditMode.value = false
-  ElMessage.success('端口名称已保存')
-}
-
-// 方法：保存后面板端口名称
-function saveBackPortNames() {
-  const device = props.device
-  if (!device) return
-  
-  const defaultNames = {
-    mgmt: 'MGMT', console: 'Console', ilo: 'iLO/iDRAC',
-    usb1: 'USB 1', usb2: 'USB 2', vga: 'VGA', serial: 'Serial',
-    psu1: '电源模块 1', psu2: '电源模块 2'
-  }
-  const backPortNames = { ...(device.backPortNames || {}) }
-  
-  Object.entries(backPortNameEdits.value).forEach(([id, name]) => {
-    if (name && name !== defaultNames[id]) {
-      backPortNames[id] = name
-    } else {
-      delete backPortNames[id]
-    }
-  })
-  
-  // 触发保存事件
-  emit('save-back-port-names', backPortNames)
-  
-  backPortEditMode.value = false
-  ElMessage.success('后面板端口名称已保存')
 }
 
 // 方法：处理对话框关闭（彻底解绑所有鼠标事件，防止鼠标跟随）

@@ -43,11 +43,19 @@ class TopologyDAO {
     const nodesJson = JSON.stringify(nodes || [])
     const edgesJson = JSON.stringify(edges || [])
     
+    // 使用 UPSERT 而非 INSERT OR REPLACE：INSERT OR REPLACE 会整体替换行，
+    // 导致 created_at 每次保存都被重置为当前时间。此处冲突时保留原 created_at。
     const stmt = database.prepare(`
-      INSERT OR REPLACE INTO topology (id, user_id, name, nodes_json, edges_json, updated_at)
-      VALUES (?, ?, ?, ?, ?, datetime('now'))
+      INSERT INTO topology (id, user_id, name, nodes_json, edges_json, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, datetime('now'), datetime('now'))
+      ON CONFLICT(id) DO UPDATE SET
+        user_id = excluded.user_id,
+        name = excluded.name,
+        nodes_json = excluded.nodes_json,
+        edges_json = excluded.edges_json,
+        updated_at = datetime('now')
     `)
-    
+
     stmt.run(id, userId, name, nodesJson, edgesJson)
     
     return { id, userId, name, nodes, edges }
@@ -88,13 +96,12 @@ class TopologyDAO {
   delete(userId, name = 'default') {
     this.ensureInitialized()
     const database = db.getDb()
-    
+
     const stmt = database.prepare(`
       DELETE FROM topology WHERE user_id = ? AND name = ?
     `)
-
-    
-    return result
+    const info = stmt.run(userId, name)
+    return { deleted: info.changes }
   }
 
   /**

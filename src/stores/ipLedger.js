@@ -42,8 +42,10 @@ export const useIPLedgerStore = defineStore('ipLedger', () => {
   // MAC 绑定变更历史
   const macHistory = ref([])
 
-  // 初始化时从数据库加载
-  ;(async () => {
+  // 初始化时从数据库加载。
+  // 抽成可等待的 _initPromise：所有写库方法先 await 它，确保 5 个串行 dbJsonLoad 回填完成后
+  // 再落盘，避免模块级异步回填与视图操作之间的竞态（视图侧若在回填前写入，会被初始默认值覆盖）。
+  const _initPromise = (async () => {
     await loadFromDB(IP_SUBNETS_DATA, subnets)
     await loadFromDB(IP_LEDGER_DATA, ledger)
     await loadFromDB(IP_LAST_SCAN_DATA, lastScanTime)
@@ -59,24 +61,31 @@ export const useIPLedgerStore = defineStore('ipLedger', () => {
     }
     if (!subnets.value || subnets.value.length === 0) {
       subnets.value = defaultSubnets()
-      saveSubnets()
+      // 直接用 saveToDB，避免与下方"等待 _initPromise 的 saveSubnets 包装"形成自死锁
+      await saveToDB(IP_SUBNETS_DATA, subnets.value)
     }
   })()
 
   function saveAutoScanCfg() {
-    saveToDB(IP_AUTO_SCAN_DATA, { enabled: autoScanEnabled.value, interval: autoScanInterval.value })
+    return _initPromise.then(() =>
+      saveToDB(IP_AUTO_SCAN_DATA, { enabled: autoScanEnabled.value, interval: autoScanInterval.value })
+    )
   }
   async function saveMacHistory() {
+    await _initPromise
     await saveToDB(IP_MAC_HISTORY_DATA, macHistory.value)
   }
 
   async function saveSubnets() {
+    await _initPromise
     await saveToDB(IP_SUBNETS_DATA, subnets.value)
   }
   async function saveLedger() {
+    await _initPromise
     await saveToDB(IP_LEDGER_DATA, ledger.value)
   }
   async function saveMeta() {
+    await _initPromise
     await saveToDB(IP_LAST_SCAN_DATA, lastScanTime.value)
   }
 
@@ -127,6 +136,7 @@ export const useIPLedgerStore = defineStore('ipLedger', () => {
       location: (data.location || '').trim(),
       owner: (data.owner || '').trim(),
       status: data.status || '已占用',
+      remark: (data.remark || '').trim(),
       updatedAt: new Date().toISOString()
     })
     saveLedger()
@@ -199,7 +209,7 @@ export const useIPLedgerStore = defineStore('ipLedger', () => {
     })
     // 同一 IP 对应多个 MAC -> 冲突
     byIP.forEach((recs, ip) => {
-      const macs = new Set(recs.map(r => r.mac).filter(Boolean))
+      const macs = new Set(recs.map(r => normalizeMAC(r.mac)).filter(Boolean))
       if (recs.length > 1 && macs.size > 1) {
         list.push({ type: '冲突', ip, macs: [...macs], records: recs, key: 'conflict-' + ip })
       }
@@ -235,7 +245,8 @@ export const useIPLedgerStore = defineStore('ipLedger', () => {
         // 回填台账：已存在同 IP 的设备保留并标记在线；新发现的追加
         devices.forEach(d => {
           const ip = d.ipAddress
-          const mac = d.macAddress || ''
+          // MAC 大小写不敏感，统一归一为小写存储，避免同一 MAC 因大小写不同而被判为变更（c5.3）
+          const mac = (d.macAddress || '').toLowerCase()
           const existing = ledger.value.find(x => x.ip === ip)
           if (existing) {
             // MAC 变更 -> 记录历史 + 标记为异常（冲突检测里会体现）
@@ -248,7 +259,10 @@ export const useIPLedgerStore = defineStore('ipLedger', () => {
               })
               // 最多保留 200 条，避免无限累积
               if (macHistory.value.length > 200) macHistory.value = macHistory.value.slice(0, 200)
-              existing.remark = (existing.remark || '') + ' [MAC变更]'
+              // 备注仅追加一次标记，避免每次扫描重复累加导致备注无限膨胀（c5.3）
+              if (!existing.remark?.includes('[MAC变更]')) {
+                existing.remark = (existing.remark || '') + ' [MAC变更]'
+              }
             }
             if (mac) existing.mac = mac
             existing.status = '已占用'
@@ -358,7 +372,8 @@ export const useIPLedgerStore = defineStore('ipLedger', () => {
     stopAutoScan,
     isValidIP,
     isValidCIDR,
-    normalizeMAC
+    normalizeMAC,
+    waitInit: () => _initPromise
   }
 })
 

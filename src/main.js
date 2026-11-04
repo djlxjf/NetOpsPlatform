@@ -31,16 +31,27 @@ const app = createApp(App)
 
 // 全局错误处理器 - 捕获组件内的运行时错误
 app.config.errorHandler = (err, instance, info) => {
-  console.error('[Vue Error]', err)
-  console.error('[Vue Error Info]', info)
-  if (instance?.$options?.__name) {
-    console.error('[Vue Error Component]', instance.$options.__name)
+  if (process.env.NODE_ENV !== 'production') {
+    // 开发环境输出完整错误细节便于调试
+    console.error('[Vue Error]', err)
+    console.error('[Vue Error Info]', info)
+    if (instance?.$options?.__name) {
+      console.error('[Vue Error Component]', instance.$options.__name)
+    }
+  } else {
+    // 6.8 安全发现：生产构建经由 console.error 输出完整 Vue 错误对象、错误信息与组件名，
+    // 桌面应用可被 DevTools 读取内部细节；生产环境脱敏，仅记录通用提示。
+    console.error('[Vue Error] 应用运行时出错，详情已记录')
   }
 }
 
 // 捕获未处理的 Promise 错误
 window.addEventListener('unhandledrejection', (event) => {
-  console.error('[Unhandled Promise Rejection]', event.reason)
+  if (process.env.NODE_ENV !== 'production') {
+    console.error('[Unhandled Promise Rejection]', event.reason)
+  } else {
+    console.error('[Unhandled Promise Rejection] 已记录未处理的 Promise 异常')
+  }
 })
 
 // Sentry 错误监控初始化（可选）

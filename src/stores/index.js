@@ -26,16 +26,8 @@ export { usePortStateStore, useAlertStore, useConfigStore, useStatsStore, useNot
 // 项目数据存储
 const PROJECTS_KEY = 'netops_projects'
 
-// HTML转义函数，防止XSS攻击
-function escapeHtml(str) {
-  if (!str) return str
-  return str
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#039;')
-}
+// 注：项目名/地址不再在此转义——Vue {{ }} 插值会自动转义；过早 escape
+// 会导致 '&' 显示为 '&amp;'（二次转义）。存储原始值，由渲染层负责转义。
 
 function getProjects() {
   try {
@@ -52,7 +44,12 @@ function saveProjects(projects) {
 // 认证 Store（已改为项目选择模式）
 export const useAuthStore = defineStore('auth', () => {
   // 从 localStorage 恢复当前项目（无论是否在 Electron 环境中，都优先从 localStorage 恢复）
-  const initUser = JSON.parse(localStorage.getItem('netops_user') || 'null')
+  let initUser = null
+  try {
+    initUser = JSON.parse(localStorage.getItem('netops_user') || 'null')
+  } catch (e) {
+    initUser = null
+  }
   const currentUser = ref(initUser)
   const isLoggedIn = computed(() => !!currentUser.value)
 
@@ -65,8 +62,8 @@ export const useAuthStore = defineStore('auth', () => {
     const list = getProjects()
     const project = {
       id: 'proj_' + Date.now(),
-      name: escapeHtml(name.trim()),
-      address: escapeHtml((address || '').trim()),
+      name: name.trim(),
+      address: (address || '').trim(),
       createdAt: new Date().toISOString()
     }
     list.push(project)
@@ -82,8 +79,8 @@ export const useAuthStore = defineStore('auth', () => {
     if (idx < 0) return { success: false, message: '项目不存在' }
     list[idx] = {
       ...list[idx],
-      name: escapeHtml(data.name.trim()),
-      address: escapeHtml((data.address || '').trim())
+      name: (data.name || '').trim(),
+      address: (data.address || '').trim()
     }
     saveProjects(list)
     projects.value = list
@@ -104,6 +101,26 @@ export const useAuthStore = defineStore('auth', () => {
     const list = getProjects().filter(p => p.id !== id)
     saveProjects(list)
     projects.value = list
+    // 级联清理：删除该项目在 SQLite 中的孤儿数据（charter：project_id 列方案，
+    // 复用 v-electron 暴露的 db-device-delete-by-project 等通道；通道未就绪时为 no-op）。
+    // 注意：deviceDAO.deleteByProject 仅删带 project_id==id 的行，历史 NULL 行视为共享数据保留。
+    if (window.electronAPI) {
+      try {
+        window.electronAPI.dbDeviceDeleteByProject?.(id)
+          ?.catch?.((e) => console.error('[deleteProject] 级联删除设备失败', e))
+        // 机柜/指标级联通道（db-cabinet-delete-by-project 等）由 v-electron 实现并暴露后生效
+        window.electronAPI.dbCabinetDeleteByProject?.(id)
+          ?.catch?.((e) => console.error('[deleteProject] 级联删除机柜失败', e))
+      } catch (e) { console.error('[deleteProject] 级联清理异常', e) }
+    }
+    // 清理本地 localStorage 桶残留（dbJson 以 username=projectId 为键的备份，形如 netops_<key>_<id>）
+    try {
+      const suffix = '_' + id
+      for (let i = localStorage.length - 1; i >= 0; i--) {
+        const k = localStorage.key(i)
+        if (k && k.startsWith('netops_') && k.endsWith(suffix)) localStorage.removeItem(k)
+      }
+    } catch (e) { console.error('[deleteProject] 清理本地桶失败', e) }
     // 如果删除的是当前项目，退出登录
     if (currentUser.value?.username === id) {
       logout()
@@ -201,8 +218,14 @@ export const useAuthStore = defineStore('auth', () => {
   }
 
   // 忘记密码 - 安全问题通道（备选）
-  function getSecurityQuestion(username) {
-    return accountStorageGetQuestion(username)
+  // 防账号枚举：不存在的用户也返回占位安全问题，使忘记密码流程无法借"无此用户"泄露账号是否存在
+  // （与 loginAccount / resetPasswordWithAnswer 已统一为"用户名或密码错误"通用文案的口径一致）。
+  async function getSecurityQuestion(username) {
+    const q = await accountStorageGetQuestion(username)
+    if (q === null) {
+      return { question: '请联系系统管理员重置密码', locked: false }
+    }
+    return q
   }
   function resetPasswordWithAnswer(username, answer, newPassword) {
     return accountStorageReset(username, answer, newPassword)
@@ -272,7 +295,8 @@ export const useDeviceStore = defineStore('devices', () => {
     loading.value = true
     try {
       if (window.electronAPI) {
-        const result = await window.electronAPI.dbDeviceFindAll()
+        // 多项目隔离：传入当前项目 id 作为过滤条件（authStore.currentUser.username === 项目 id）
+        const result = await window.electronAPI.dbDeviceFindAll({ project_id: authStore.currentUser?.username || null })
         if (!result || !result.success) {
           // 后端 handler 以 { success:false, error } resolve（不是 reject），必须显式判定，
           // 否则失败时 result.data 为 undefined，会把设备列表静默清空
@@ -311,7 +335,9 @@ export const useDeviceStore = defineStore('devices', () => {
     try {
       let result = null
       if (operation === 'create') {
-        result = await window.electronAPI.dbDeviceCreate(device)
+        // 多项目隔离：落库时绑定当前项目 id（authStore.currentUser.username === 项目 id）
+        const deviceWithProject = { ...device, project_id: device.project_id || (authStore.currentUser?.username || null) }
+        result = await window.electronAPI.dbDeviceCreate(deviceWithProject)
       } else if (operation === 'update') {
         result = await window.electronAPI.dbDeviceUpdate(device.id, device)
       } else if (operation === 'delete') {
@@ -333,7 +359,7 @@ export const useDeviceStore = defineStore('devices', () => {
   function addDevice(device) {
     const d = {
       ...device,
-      id: device.id || Date.now().toString(),
+      id: device.id || (Date.now().toString() + Math.random().toString(36).slice(2, 8)),
       createdAt: new Date().toISOString(),
       status: device.status || 'offline'
     }
@@ -381,19 +407,20 @@ export const useDeviceStore = defineStore('devices', () => {
     }
   }
 
-  // 批量添加（不覆盖）
-  function mergeDevices(list) {
-    list.forEach(d => {
-      const existIdx = devices.value.findIndex(ex => ex.ip === d.ip)
+  // 批量添加（不覆盖）——加密收敛点：与 importDevices 一致，统一在此加密凭据
+  async function mergeDevices(list) {
+    for (const d of list) {
+      const safe = await encryptDeviceSecrets(d)
+      const existIdx = devices.value.findIndex(ex => ex.ip === safe.ip)
       if (existIdx >= 0) {
-        devices.value[existIdx] = { ...devices.value[existIdx], ...d, updatedAt: new Date().toISOString() }
+        devices.value[existIdx] = { ...devices.value[existIdx], ...safe, updatedAt: new Date().toISOString() }
         saveDeviceToDB(devices.value[existIdx], 'update')
       } else {
-        const newDevice = { ...d, id: d.id || Date.now().toString() + Math.random() }
+        const newDevice = { ...safe, id: safe.id || Date.now().toString() + Math.random() }
         devices.value.push(newDevice)
         saveDeviceToDB(newDevice, 'create')
       }
-    })
+    }
   }
 
   const online = computed(() => devices.value.filter(d => d.status === 'online'))
@@ -450,7 +477,11 @@ export const useDeviceStore = defineStore('devices', () => {
   // 从JSON导入
   async function importAll(data) {
     if (data?.devices) {
-      devices.value = data.devices
+      const encrypted = []
+      for (const d of data.devices) {
+        encrypted.push(await encryptDeviceSecrets(d))
+      }
+      devices.value = encrypted
       // 批量保存到数据库
       for (const device of devices.value) {
         await saveDeviceToDB(device, 'create')
@@ -532,7 +563,8 @@ export const useCabinetStore = defineStore('cabinets', () => {
     loading.value = true
     try {
       if (window.electronAPI) {
-        const result = await window.electronAPI.dbCabinetFindAll()
+        // 多项目隔离：按当前项目 id 过滤（NULL 行视为全项目共享，依旧返回，避免既有数据“消失”）
+        const result = await window.electronAPI.dbCabinetFindAll({ project_id: authStore.currentUser?.username || null })
         if (!result || !result.success) {
           // 后端 handler 以 { success:false, error } resolve（不是 reject），必须显式判定，
           // 否则失败时 result.data 为 undefined，会把机柜列表静默清空
@@ -568,7 +600,12 @@ export const useCabinetStore = defineStore('cabinets', () => {
     try {
       let result = null
       if (operation === 'create') {
-        result = await window.electronAPI.dbCabinetCreate(cabinet)
+        // 多项目隔离：落库时附带 project_id（取当前项目；历史未带的保留其原值）
+        const cabinetWithProject = {
+          ...cabinet,
+          project_id: cabinet.project_id || (authStore.currentUser?.username || null)
+        }
+        result = await window.electronAPI.dbCabinetCreate(cabinetWithProject)
       } else if (operation === 'update') {
         result = await window.electronAPI.dbCabinetUpdate(cabinet.id, cabinet)
       } else if (operation === 'delete') {
@@ -848,7 +885,12 @@ export const useDeviceLibStore = defineStore('deviceLib', () => {
   }
 
   const autoModels = generateModelsFromCatalog()
-  const customModels = JSON.parse(localStorage.getItem('netops_device_lib_custom') || '[]')
+  let customModels = []
+  try {
+    customModels = JSON.parse(localStorage.getItem('netops_device_lib_custom') || '[]')
+  } catch (e) {
+    customModels = []
+  }
   const models = ref([...builtinModels, ...vendorPanelModels, ...autoModels, ...customModels])
 
   function save() {

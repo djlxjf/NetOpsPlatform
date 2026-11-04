@@ -108,7 +108,8 @@ class DataCenterDAO {
           height: Number(w.height) || 0,
           thickness: Number(w.thickness) || 0.3
         })
-        const openings = Array.isArray(w.openings) ? w.openings : []
+        // 克隆一份，避免直接修改调用方传入的 openings 对象（防止外部状态被污染/二次保存 id 翻倍）
+        const openings = Array.isArray(w.openings) ? w.openings.map((o) => ({ ...o })) : []
         // 回写稳定 id（首次生成后保持不变），避免每次保存都重建门窗行
         const opIds = openings.map((o) => o.id || `O_${crypto.randomUUID()}`)
         openings.forEach((o, i) => { if (!o.id) o.id = opIds[i] })
@@ -136,6 +137,9 @@ class DataCenterDAO {
 
       // 机柜 / 设备摆放：仅删去已移除的机柜，其余 upsert
       const racks = (plan && plan.racks) || []
+      // 确保每个 rack 都有稳定 id（前端未传时生成），否则 INSERT OR REPLACE 会因
+      // 主键为 NULL 失败，且 rackIds 与实际写入集合不一致会导致误删其它机柜。
+      racks.forEach((r) => { if (!r.id) r.id = `R_${crypto.randomUUID()}` })
       const rackIds = racks.map((r) => r.id).filter(Boolean)
       if (rackIds.length) {
         db.prepare(`DELETE FROM dc_racks WHERE room_id = ? AND id NOT IN (${rackIds.map(() => '?').join(',')})`).run(roomId, ...rackIds)

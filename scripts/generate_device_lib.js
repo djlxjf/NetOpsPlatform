@@ -44,10 +44,10 @@ function inferPorts(name, type) {
     // 10口模式
     { match: /10[TP]/, ports: 8, sfp: 2 },
     // 8口模式
-    { match: /8[TP]/, ports: 8, sfp: 0 },
+    { match: /(?<!\d)8[TP]/, ports: 8, sfp: 0 },
     { match: /8S/, ports: 0, sfp: 8 },
     // 5口模式
-    { match: /5[TPD]/, ports: 5, sfp: 0 },
+    { match: /(?<!\d)5[TPD]/, ports: 5, sfp: 0 },
   ]
   
   for (const p of patterns) {

@@ -24,8 +24,9 @@ export default {
     // 创建事件处理函数
     const keyHandler = (e) => {
       // 检查是否在输入框中（如果是，不触发快捷键）
-      const tag = e.target.tagName.toLowerCase()
-      if (tag === 'input' || tag === 'textarea' || tag === 'select') {
+      const tag = e.target && e.target.tagName ? e.target.tagName.toLowerCase() : ''
+      // 6.7 发现：补充 contenteditable 富文本区过滤，避免富文本内按键误触发全局动作
+      if (tag === 'input' || tag === 'textarea' || tag === 'select' || (e.target && e.target.isContentEditable)) {
         return
       }
       
@@ -36,12 +37,13 @@ export default {
         e.shiftKey === shiftRequired &&
         e.altKey === altRequired
       ) {
-        e.preventDefault()
-        // 调用绑定的处理函数
-        if (typeof binding.value === 'function') {
-          binding.value(e)
-        } else if (el[handler]) {
-          el[handler](e)
+        // 仅在实际存在可用处理器时才拦截浏览器默认行为；
+        // 6.7 发现：原实现「键匹配即 preventDefault」，即使无可用处理器也吞掉浏览器行为。
+        // 处理器取绑定函数（若 value 为 function）或元素上的同名方法（arg 指定）。
+        const handlerFn = (typeof binding.value === 'function') ? binding.value : el[handler]
+        if (typeof handlerFn === 'function') {
+          e.preventDefault()
+          handlerFn(e)
         }
       }
     }

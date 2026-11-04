@@ -150,16 +150,22 @@ function openEdit(row) {
 
 async function submit() {
   if (!formRef.value) return
-  await formRef.value.validate(async (valid) => {
-    if (!valid) return
-    const payload = {}
-    cfg.value.fields.forEach(f => { payload[f.key] = form[f.key] })
-    if (editingId.value) payload.id = editingId.value
+  try {
+    await formRef.value.validate()
+  } catch {
+    return
+  }
+  const payload = {}
+  cfg.value.fields.forEach(f => { payload[f.key] = form[f.key] })
+  if (editingId.value) payload.id = editingId.value
+  try {
     await store.saveSource(payload)
     ElMessage.success('已保存')
     dialogVisible.value = false
     await load()
-  })
+  } catch (e) {
+    ElMessage.error('保存失败：' + (e?.message || e))
+  }
 }
 
 async function remove(row) {
@@ -168,7 +174,12 @@ async function remove(row) {
     await store.deleteSource(row.id)
     ElMessage.success('已删除')
     await load()
-  } catch (e) {}
+  } catch (e) {
+    // 用户主动取消（cancel/close）时静默忽略；其余视为真实删除失败
+    if (e !== 'cancel' && e !== 'close') {
+      ElMessage.error('删除失败：' + (e?.message || e))
+    }
+  }
 }
 
 // 测试连接：自动采集未启用，仅为预留入口

@@ -11,8 +11,9 @@
 //
 // 面板 DOM 为 tool-shell.html 的静态骨架（#bridge-panel / #bp-list / #bp-err …），
 // 层编辑行由本类按层数动态渲染（#val-list 同款动态填充模式）。入口：规划态
-// 顶栏 #tb-bridge「参数」按钮（data-fx="bridge-config"），经
-// app.toggleBridgePanel() 开关（与 #floor-panel 互斥，监控态不开放）。
+// 「设备布置」菜单 #equip-tools 的「桥架布置」分组「桥架参数」按钮
+// （data-fx="bridge-config"），经 app.toggleBridgePanel() 开关（与
+// #floor-panel 互斥，监控态不开放）。
 //
 // 设计口径（与 docs/桥架参数自定义功能说明.md 一致）：
 //   · 编辑稿 this._draft 保留用户原始输入（含超范围值），错误信息如实显示；
@@ -31,6 +32,17 @@ import {
 import { confirmDialog } from './confirmDialog.js';
 import { roomDims } from './config.js';
 import { getLiveFloorConfig } from './floorConfig.js';
+
+// HTML/属性转义（与 main.js:54 / ui.js:6 同规则）：桥架 label 来自可导入的
+// bridge-config.json，属外部可控数据；本模块多处以 innerHTML / aria-label 拼入，
+// 必须在渲染前转义，切断「导入恶意 JSON → 持久化 → 每次渲染执行」的存储型 XSS 链。
+function escHtml(v) {
+  return String(v == null ? '' : v)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+function escAttr(v) {
+  return escHtml(v).replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
 
 // 面板覆盖的四类桥架（与 bridgeConfig.BRIDGE_KINDS 同序）
 const KIND_ORDER = ['weak', 'strong', 'ground', 'fire'];
@@ -218,23 +230,23 @@ export class BridgePanel {
       sec.dataset.kind = kind;
       const placeSeg = PLACE_KINDS.indexOf(kind) >= 0 ? `
         <label class="field"><span>铺设位置</span>
-          <span class="seg wide bp-seg" role="group" aria-label="${c.label}铺设位置">
+          <span class="seg wide bp-seg" role="group" aria-label="${escAttr(c.label)}铺设位置">
             ${PLACE_OPTS.map((o) => `<button type="button" data-place="${o.v}" class="${c.place === o.v ? 'active' : ''}" aria-pressed="${c.place === o.v}">${o.label}</button>`).join('')}
           </span><em></em>
         </label>
         <label class="field"><span>布置走向</span>
-          <span class="seg wide bp-seg" role="group" aria-label="${c.label}布置走向">
+          <span class="seg wide bp-seg" role="group" aria-label="${escAttr(c.label)}布置走向">
             ${ROUTE_OPTS.map((o) => `<button type="button" data-route="${o.v}" class="${c.route === o.v ? 'active' : ''}" aria-pressed="${c.route === o.v}">${o.label}</button>`).join('')}
           </span><em></em>
         </label>` : '';
       sec.innerHTML = `
         <div class="eng-sec-t">
-          <span class="bp-dot" data-kind="${kind}"></span>${c.label}
+          <span class="bp-dot" data-kind="${kind}"></span>${escHtml(c.label)}
           <span class="bp-vis${vis ? ' on' : ''}">${vis ? '显示中' : '已隐藏'}</span>
         </div>
         ${placeSeg}
         <label class="field"><span>层数</span>
-          <span class="seg wide bp-count" role="group" aria-label="${c.label}层数">
+          <span class="seg wide bp-count" role="group" aria-label="${escAttr(c.label)}层数">
             ${[1, 2, 3].map((n) => `<button type="button" data-n="${n}" class="${c.layers.length === n ? 'active' : ''}" aria-pressed="${c.layers.length === n}">${n}</button>`).join('')}
           </span><em>层</em>
         </label>
@@ -358,7 +370,7 @@ export class BridgePanel {
     for (const sec of this.list.querySelectorAll('.eng-sec')) {
       const mine = errs.filter((e) => e.kind === sec.dataset.kind);
       const box = sec.querySelector('.bp-kind-err');
-      if (box) box.innerHTML = mine.map((e) => `<div class="bp-err-item">${e.msg}</div>`).join('');
+      if (box) box.innerHTML = mine.map((e) => `<div class="bp-err-item">${escHtml(e.msg)}</div>`).join('');
       sec.classList.toggle('has-err', mine.length > 0);
     }
     // 顶部汇总 + 标题告警点

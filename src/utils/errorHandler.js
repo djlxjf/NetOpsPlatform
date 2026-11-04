@@ -69,8 +69,10 @@ export function handleError(error, options = {}) {
     // 这里可以集成 Element Plus 的消息提示
     // 需要在调用处传入 ElMessage 等
     if (options.elMessage) {
+      // 安全脱敏（c5.2）：不直接向终端用户暴露内部错误细节（路径/堆栈片段），
+      // 详细错误仅经 logger 落日志；如需定位，开发环境查看 console。
       options.elMessage({
-        message: errorMessage,
+        message: '操作失败，请稍后重试',
         type: level === 'error' ? 'error' : 'warning',
         duration: 5000
       })
@@ -99,8 +101,8 @@ export function handleApiError(error, context = 'API调用') {
     // 请求已发出但没有收到响应
     message = '网络连接失败，请检查网络'
   } else {
-    // 请求配置出错
-    message = error.message || '请求配置错误'
+    // 请求配置出错：不直接暴露内部错误细节（c5.2 安全脱敏）
+    message = '请求配置错误，请检查网络或联系管理员'
   }
 
   logger.error(`[${context}] ${message}`, error)

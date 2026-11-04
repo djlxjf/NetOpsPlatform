@@ -156,7 +156,7 @@ export default defineConfig(({ command, mode }) => {
     
     // 开发服务器配置
     server: {
-      port: 5199,
+      port: 5173,
       strictPort: true,
       preTransformRequests: true,
       // 禁止浏览器缓存任何 dev 资源：曾有浏览器缓存旧 SFC 样式模块，
@@ -174,7 +174,9 @@ export default defineConfig(({ command, mode }) => {
     },
     
     // 环境变量配置
-    envPrefix: ['VITE_', 'ELECTRON_'],
+    // 仅暴露 VITE_ 前缀变量给客户端；ELECTRON_* 为 Electron 主进程(Node)运行时变量，
+    // 无需也不应注入渲染进程产物（原配置将其编入客户端 define 存在信息泄露面）。
+    envPrefix: ['VITE_'],
     
     // 输出配置
     esbuild: {

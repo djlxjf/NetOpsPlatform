@@ -58,6 +58,7 @@ export const useMonitoringStore = defineStore('monitoring', () => {
   // 已生成告警的 key 集合（type:targetId），用于去重与自动恢复
   const alarmKeys = new Set()
   let timer = null
+  let ticking = false // 串行化 tick，避免间隔内多轮并发 evaluate 生成重复告警
 
   // ============ 配置持久化 ============
   async function loadConfig() {
@@ -91,6 +92,7 @@ export const useMonitoringStore = defineStore('monitoring', () => {
     await ingest.loadType('sensor')
     await ingest.loadType('env')
     await ingest.loadType('alarm')
+    await ingest.loadType('source') // 接入模式判定依赖 source 类型（c5.2 L90-94）
   }
 
   // ============ 阈值评估（温度/湿度越限 → 告警）============
@@ -198,6 +200,18 @@ export const useMonitoringStore = defineStore('monitoring', () => {
     alarmKeys.delete(key)
   }
 
+  // 清理残留 alarmKeys：告警被外部直接删除/批量处理时，对应 key 不会经 resolveAlarm 删除（c5.2 key 残留）。
+  // 每轮 tick 结束后按当前活跃告警重建有效 key 集合，避免 Set 随机柜×指标缓慢累积。
+  function pruneAlarmKeys() {
+    const active = ingest.records.alarm || []
+    const valid = new Set(
+      active.filter(a => a.status !== 'resolved').map(a => `${a.alarm_type}:${a.cabinet_id || a.device_id}`)
+    )
+    for (const k of [...alarmKeys]) {
+      if (!valid.has(k)) alarmKeys.delete(k)
+    }
+  }
+
   // ============ 机柜叠加映射（供 3D 大屏应用）============
   // 温度/湿度：每柜每指标取最新读数；状态：未处理告警按最严重级别聚合
   // （critical/major → fault 红，其余 → warning 黄）。
@@ -239,12 +253,19 @@ export const useMonitoringStore = defineStore('monitoring', () => {
 
   // ============ 引擎启停 ============
   async function tick() {
-    await loadIngestData()
-    await evaluate()
-    await evaluateOffline()
-    tickCount.value++
-    lastRunAt.value = Date.now()
-    updateMode()
+    if (ticking) return // 串行化：上一轮未完成则跳过，避免并发 evaluate 生成重复告警（c5.2 L241-254）
+    ticking = true
+    try {
+      await loadIngestData()
+      await evaluate()
+      await evaluateOffline()
+      tickCount.value++
+      lastRunAt.value = Date.now()
+      updateMode()
+      pruneAlarmKeys()
+    } finally {
+      ticking = false
+    }
   }
   function start() {
     if (running.value) return

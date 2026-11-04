@@ -396,7 +396,7 @@ async function handleOpenSsh(node) {
       addLog({ type: LogType.SSH_CONNECT, detail: `拓扑SSH连接：${device.name} (${device.ip})`, result: LogResult.SUCCESS, device: device.name })
       try {
         const info = await window.electronAPI.sshExec({ connectionId: device.id, command: 'hostname' })
-        if (info && info.success && info.output) sshPrompt.value = info.output.trim() + '#'
+        if (info && info.success && info.output) sshPrompt.value = info.output.trim()
       } catch (e) { /* hostname 失败不影响使用 */ }
       scrollTerminal()
     } else {
@@ -598,7 +598,7 @@ function handleBatchDelete() {
       confirmButtonText: '删除',
       cancelButtonText: '取消'
     }
-  ).then(() => {
+  ).then(async () => {
     // 删除前记录被删对象（供撤销恢复）
     const deletedDevices = nodeIds
       .map(id => deviceStore.devices.find(d => d.id === id))
@@ -627,12 +627,13 @@ function handleBatchDelete() {
         }
       }
     })
-    nodeIds.forEach(nodeId => {
+    for (const nodeId of nodeIds) {
       const node = store.getNodeById(nodeId)
-      if (!node) return
-      deviceStore.deleteDevice(nodeId)
+      if (!node) continue
+      // deleteDevice 内含异步写库，必须 await，否则成功提示会先于落库出现、且中途失败仍报成功
+      await deviceStore.deleteDevice(nodeId)
       portStateStore.cleanupDevice(nodeId)
-    })
+    }
     selectedNode.value = null
     selectedEdge.value = null
     store.clearSelection()
@@ -894,22 +895,6 @@ function handleExport() {
 
 function handleScreenshot() {
   canvasRef.value?.exportPNG()
-}
-
-function handleClear() {
-  ElMessageBox.confirm('确定要重置拓扑布局吗？节点与连线数据不会删除（它们由设备/机柜管理驱动）。', '提示', {
-    type: 'warning'
-  }).then(() => {
-    layoutStore.clear()
-    sync.syncAll()
-    canvasRef.value?.refresh()
-    ElMessage.success('布局已重置')
-  }).catch(() => {})
-}
-
-function handleAddDevice() {
-  // 设备自动同步，无需手动添加
-  ElMessage.info('设备已自动同步到拓扑图，请在「设备管理」中添加设备')
 }
 
 function handleNodeClick(node) {

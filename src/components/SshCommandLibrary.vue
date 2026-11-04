@@ -18,14 +18,14 @@
           @click="curVendor = k; curCat = firstCat(k)"
         >
           {{ v.label }}
-          <span class="vcnt">{{ Object.keys(v.sections).length }}</span>
+          <span class="vcnt">{{ Object.keys(v.sections || {}).length }}</span>
         </div>
       </div>
 
       <!-- 分类选择 -->
       <div class="cmd-cats">
         <div
-          v-for="(s, k) in CMD_LIB[curVendor].sections"
+          v-for="(s, k) in (CMD_LIB[curVendor]?.sections || {})"
           :key="k"
           class="cmd-cat"
           :class="{ active: curCat === k }"
@@ -38,7 +38,8 @@
 
       <!-- 命令列表 / 配置模板 -->
       <div class="cmd-list">
-        <h4>{{ CMD_LIB[curVendor].label }} · {{ curSection.name }}</h4>
+        <h4 v-if="curSection">{{ CMD_LIB[curVendor]?.label }} · {{ curSection.name }}</h4>
+        <h4 v-else>暂无命令分类</h4>
         <div v-if="curSection.note" class="cmd-note">⚠ {{ curSection.note }}</div>
         <table v-if="curSection.cmds" class="cmd-table">
           <thead><tr><th>命令</th><th style="width:46%">作用</th><th style="width:80px">操作</th></tr></thead>
@@ -90,10 +91,14 @@ watch(() => props.modelValue, (open) => {
 })
 
 function firstCat(vendorKey) {
-  return Object.keys(CMD_LIB[vendorKey].sections)[0]
+  const sections = CMD_LIB[vendorKey]?.sections
+  return sections ? Object.keys(sections)[0] : ''
 }
 
-const curSection = computed(() => CMD_LIB[curVendor.value].sections[curCat.value])
+const curSection = computed(() => {
+  const sections = CMD_LIB[curVendor.value]?.sections
+  return (sections && curCat.value) ? sections[curCat.value] : null
+})
 
 async function copyCode(code) {
   try {

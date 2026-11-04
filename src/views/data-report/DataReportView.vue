@@ -86,17 +86,20 @@
     <div class="charts-row">
       <div class="chart-card">
         <div class="chart-title">设备状态分布</div>
-        <div ref="deviceStatusChartRef" class="chart-container"></div>
+        <el-empty v-if="!hasDeviceStatusData" class="chart-empty" description="暂无数据" :image-size="60" />
+        <div v-else ref="deviceStatusChartRef" class="chart-container"></div>
       </div>
 
       <div class="chart-card">
         <div class="chart-title">设备类型统计</div>
-        <div ref="deviceTypeChartRef" class="chart-container"></div>
+        <el-empty v-if="!hasDeviceTypeData" class="chart-empty" description="暂无数据" :image-size="60" />
+        <div v-else ref="deviceTypeChartRef" class="chart-container"></div>
       </div>
 
       <div class="chart-card">
         <div class="chart-title">设备厂商分布</div>
-        <div ref="vendorChartRef" class="chart-container"></div>
+        <el-empty v-if="!hasVendorData" class="chart-empty" description="暂无数据" :image-size="60" />
+        <div v-else ref="vendorChartRef" class="chart-container"></div>
       </div>
 
       <div class="chart-card">
@@ -184,6 +187,20 @@ function disposeChart(key) {
 }
 
 const stats = computed(() => statsStore.currentStats)
+
+// 饼图空数据标记：空数据时模板改显 el-empty（避免渲染“暂无数据 1 (100%)”假扇区）
+const hasDeviceStatusData = computed(() => {
+  const d = stats.value.devices
+  return ((d.online || 0) + (d.offline || 0) + (d.unknown || 0)) > 0
+})
+const hasDeviceTypeData = computed(() => {
+  const t = stats.value.devices.types
+  return !!(t && Object.values(t).some(v => v > 0))
+})
+const hasVendorData = computed(() => {
+  const v = stats.value.devices.vendors
+  return !!(v && Object.values(v).some(v => v > 0))
+})
 
 // 趋势数据（与 selectedDays 联动，空数据时模板显示 el-empty）
 const trendData = computed(() => statsStore.getTrendData(selectedDays.value))
@@ -303,7 +320,7 @@ function renderDeviceTypeChart() {
     series: [{
       type: 'pie',
       radius: '60%',
-      data: data.length > 0 ? data : [{ name: '暂无数据', value: 1 }]
+      data
     }]
   }
 
@@ -327,7 +344,7 @@ function renderVendorChart() {
     series: [{
       type: 'pie',
       radius: '60%',
-      data: data.length > 0 ? data : [{ name: '暂无数据', value: 1 }]
+      data
     }]
   }
 
@@ -470,22 +487,30 @@ function handleResize() {
 }
 
 // 监听数据变化
+// 防抖：设备状态轮询等高频变化不应每次都触发全量快照 + 全量写库（stats.js 已加 5000 条上限，但写入频率需在此控制）
+let statsRefreshTimer = null
 watch([
   () => deviceStore.devices,
   () => cabinetStore.cabinets,
   () => portStateStore.getAllPortStates(),
   () => alertStore.alerts
 ], () => {
-  statsStore.refreshStats()
-  renderAllCharts()
+  if (statsRefreshTimer) clearTimeout(statsRefreshTimer)
+  statsRefreshTimer = setTimeout(() => {
+    statsStore.refreshStats()
+    renderAllCharts()
+  }, 800)
 }, { deep: true })
 
 // 自动刷新定时器句柄，用于在卸载时清理（修复定时器泄漏）
 let autoRefreshTimer = null
+// 初始渲染延迟回调句柄，卸载时清理
+let renderTimer = null
 
 onMounted(() => {
   statsStore.refreshStats()
-  setTimeout(renderAllCharts, 100)
+  // 保存句柄，卸载时清理，避免卸载瞬间延迟回调访问已 dispose 的图表
+  renderTimer = setTimeout(renderAllCharts, 100)
   window.addEventListener('resize', handleResize)
 
   // 定期刷新数据并重绘图表（修复：此前只刷新数据缓存、不重绘，且定时器从未清理）
@@ -498,6 +523,8 @@ onMounted(() => {
 onUnmounted(() => {
   window.removeEventListener('resize', handleResize)
   if (autoRefreshTimer) clearInterval(autoRefreshTimer)
+  if (renderTimer) clearTimeout(renderTimer)
+  if (statsRefreshTimer) clearTimeout(statsRefreshTimer)
   chartInstances.forEach(chart => chart?.dispose())
   chartInstances.clear()
 })

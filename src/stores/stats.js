@@ -11,6 +11,25 @@ export const useStatsStore = defineStore('stats', () => {
   const statsCache = ref(null)
   const statsHistory = ref([])
   const lastUpdated = ref(null)
+
+  // 历史写库节流：仪表盘高频刷新时避免每次都全量序列化写库撑爆 localStorage / DB（c4#10 / c7#2）
+  let lastHistoryPersist = 0
+  let historyPersistTimer = null
+  const HISTORY_PERSIST_MIN_INTERVAL = 10000
+  function persistHistoryThrottled() {
+    const now = Date.now()
+    const elapsed = now - lastHistoryPersist
+    if (elapsed >= HISTORY_PERSIST_MIN_INTERVAL) {
+      lastHistoryPersist = now
+      saveToDB(HISTORY_DATA_TYPE, statsHistory.value)
+      return
+    }
+    if (historyPersistTimer) clearTimeout(historyPersistTimer)
+    historyPersistTimer = setTimeout(() => {
+      lastHistoryPersist = Date.now()
+      saveToDB(HISTORY_DATA_TYPE, statsHistory.value)
+    }, HISTORY_PERSIST_MIN_INTERVAL - elapsed)
+  }
   
   // 初始化时从数据库加载
   ;(async () => {
@@ -52,7 +71,7 @@ export const useStatsStore = defineStore('stats', () => {
 
     // 机柜利用率
     const cabinetUtilization = cabinetStore.cabinets.map(cabinet => {
-      const usedUs = deviceStore.devices.filter(d => d.cabinetId === cabinet.id).reduce((sum, d) => sum + (d.usize || 1), 0)
+      const usedUs = deviceStore.devices.filter(d => d.cabinetId === cabinet.id).reduce((sum, d) => sum + (d.uSize || 1), 0)
       const totalUs = cabinet.usize || 42
       return {
         id: cabinet.id,
@@ -110,8 +129,13 @@ export const useStatsStore = defineStore('stats', () => {
     // 只保留最近30天的数据
     const thirtyDaysAgo = Date.now() - 30 * 24 * 60 * 60 * 1000
     statsHistory.value = statsHistory.value.filter(h => h.timestamp >= thirtyDaysAgo)
-    
-    await saveToDB(HISTORY_DATA_TYPE, statsHistory.value)
+    // 频率上限保护：防止仪表盘高频刷新时历史无限膨胀撑爆 localStorage / DB
+    if (statsHistory.value.length > 5000) {
+      statsHistory.value = statsHistory.value.slice(-5000)
+    }
+
+    // 写入节流：内存已即时更新，落库按最小间隔合并，避免高频全量序列化
+    persistHistoryThrottled()
   }
 
   function getHistory(days = 7) {

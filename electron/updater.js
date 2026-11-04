@@ -10,25 +10,46 @@ autoUpdater.logger = log;
 autoUpdater.logger.transports.file.level = 'info';
 
 // 更新服务器配置（仅当配置了真实 GitHub 仓库时才启用）
-// 启用条件（两道开关，缺一不可）：
+// 启用条件（三道开关，缺一不可）：
 //   1) main.js 侧：NETOPS_AUTO_UPDATE=1 时才 require 本模块并调用 initAutoUpdater(window)
 //   2) 本模块侧：NETOPS_GITHUB_OWNER 已设置为真实仓库所有者（占位值 your-github-username 无效）
+//   3) 本模块侧：NETOPS_PUBLISHER_NAME 已设置为本应用代码签名证书的发布者主体
+//      （如 'CN=NetOps, O=NetOps Inc, L=..., S=..., C=...'）。占位值 your-publisher-name 视为未配置。
 // 未启用时不联网、不注册 IPC 通道、不弹窗，对启动无任何影响（内网/离线部署请保持默认）。
 const autoUpdaterConfig = {
   provider: 'github',
   owner: process.env.NETOPS_GITHUB_OWNER || '',
   repo: 'netops-platform',
   vPrefixedTagName: true,
-  updaterCacheDirName: 'netops-platform-updater'
+  updaterCacheDirName: 'netops-platform-updater',
+  // 发布者标识：electron-updater 据此校验更新包签名/发布者身份（Windows 校验 Authenticode 发布者、
+  // macOS 校验 notarization 发布者），防止“任何签名者”的更新被静默接受（供应链投毒风险）。
+  // 必须由部署方设置为与本应用签名证书一致的主体；缺省占位值视为未配置。
+  publisherName: process.env.NETOPS_PUBLISHER_NAME || 'your-publisher-name'
 };
 
-// 是否启用自动更新（owner 为占位符或未设置时关闭）
-const autoUpdateEnabled = !!autoUpdaterConfig.owner && autoUpdaterConfig.owner !== 'your-github-username';
+// 是否启用自动更新（owner 与 publisherName 均需为真实值、非占位符才启用）。
+// 收紧点：原逻辑仅校验 owner，导致 publisherName 缺省时 electron-updater 不校验发布者，
+// 任何签名的更新包都可能被接受。现要求发布者标识也真实配置，否则自动更新保持禁用。
+const autoUpdateEnabled =
+  !!autoUpdaterConfig.owner &&
+  autoUpdaterConfig.owner !== 'your-github-username' &&
+  !!autoUpdaterConfig.publisherName &&
+  autoUpdaterConfig.publisherName !== 'your-publisher-name';
 
 if (autoUpdateEnabled) {
   autoUpdater.setFeedURL(autoUpdaterConfig);
+  // 双保险：若 autoUpdater 实例暴露 publisherName 属性（electron-updater 5.x），同步设置，
+  // 确保签名/发布者校验在更新校验阶段严格生效。
+  try {
+    if ('publisherName' in autoUpdater) {
+      autoUpdater.publisherName = autoUpdaterConfig.publisherName;
+    }
+  } catch (e) {
+    log.warn('设置 autoUpdater.publisherName 失败（忽略，setFeedURL 仍携带 publisherName）:', e.message);
+  }
 } else {
-  log.info('未配置真实发布仓库，自动更新已禁用（静默跳过）。');
+  log.info('未配置真实发布仓库或发布者，自动更新已禁用（静默跳过）。');
 }
 
 // 是否正在检查更新

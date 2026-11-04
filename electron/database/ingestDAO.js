@@ -107,7 +107,14 @@ class IngestDAO {
   create(type, raw) {
     const db = this.getDB()
     const record = this._normalize(type, raw)
-    if (!record.id) record.id = this._genId(type)
+    // 保留调用方显式传入的 id（id 不在 TYPE_COLUMNS 白名单内，_normalize 会丢弃），
+    // 避免外部主键被静默重写；缺省时才自动生成。
+    const incomingId = raw && raw.id
+    if (incomingId) {
+      record.id = incomingId
+    } else if (!record.id) {
+      record.id = this._genId(type)
+    }
     const cols = Object.keys(record)
     const placeholders = cols.map(c => '@' + c)
     const sql = `INSERT INTO ${this._table(type)} (${cols.join(', ')}) VALUES (${placeholders.join(', ')})`
@@ -151,7 +158,7 @@ class IngestDAO {
     return db.prepare(`SELECT * FROM ${this._table(type)} WHERE id = ?`).get(id) || null
   }
 
-  findAll(type, filters = {}) {
+  findAll(type, filters = {}, limit = null, offset = null) {
     const db = this.getDB()
     let sql = `SELECT * FROM ${this._table(type)} WHERE 1=1`
     const params = {}
@@ -197,15 +204,27 @@ class IngestDAO {
         energy: ['meter_id', 'room_id', 'device_id'],
         source: ['name', 'target']
       }[type] || ['id']
-      const or = likeCols.map(c => `${c} LIKE @kw`).join(' OR ')
+      const or = likeCols.map(c => `${c} LIKE @kw ESCAPE '\\'`).join(' OR ')
       sql += ` AND (${or})`
-      params.kw = `%${filters.keyword}%`
+      // 转义 LIKE 通配符（% _ \），防止用户输入的 _/% 被当作匹配符干扰过滤
+      const escaped = String(filters.keyword).replace(/[\\%_]/g, m => '\\' + m)
+      params.kw = `%${escaped}%`
     }
 
     // 数据源按启用状态、其余按时间倒序
     sql += (type === 'source')
       ? ' ORDER BY enabled DESC, name ASC'
       : ' ORDER BY COALESCE(recorded_at, created_at) DESC'
+
+    // 可选分页：仅当显式传入正整数 limit 时附加 LIMIT/OFFSET（缺省行为不变）
+    if (Number.isInteger(limit) && limit > 0) {
+      sql += ' LIMIT @_limit'
+      params._limit = limit
+      if (Number.isInteger(offset) && offset >= 0) {
+        sql += ' OFFSET @_offset'
+        params._offset = offset
+      }
+    }
 
     return db.prepare(sql).all(params)
   }

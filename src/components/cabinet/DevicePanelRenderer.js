@@ -9,6 +9,7 @@ import {
   getVendorColor, statusColor, getDevicePortConfig, getEarScrewPositions
 } from '../../composables/useRackTransform.js'
 import { usePortStateStore } from '../../stores/portState.js'
+import { useDeviceStore } from '../../stores/index.js'
 import { renderBrandLogo } from './brandLogos.js'
 import { ElMessageBox } from 'element-plus'
 import fiberFcImg from '../../assets/panels/fiber-fc.svg'
@@ -546,8 +547,11 @@ function renderSwitchPorts(contentW, height, device, emit, portStateStore, portS
         confirmButtonText: '确定',
         cancelButtonText: '取消'
       })
-      if (!device.portNames) device.portNames = {}
-      device.portNames[`eth${portNum}`] = value
+      // 直接持久化到设备 store（原先就地改写 prop 的非响应式缓存副本，刷新/重建即丢失）
+      const deviceStore = useDeviceStore()
+      const dev = deviceStore.devices.find(d => d.id === device.id)
+      const nextNames = { ...(dev?.portNames || device.portNames || {}), [`eth${portNum}`]: value }
+      deviceStore.updateDevice(device.id, { portNames: nextNames })
     } catch (e) { /* 用户取消 */ }
   }
 
@@ -1491,7 +1495,9 @@ function renderPatchPanel(width, height, device, portLabels, emit, portStateStor
   const labels = portLabels || {}
   const contentW = width - RACK_EAR_W * 2
   const is48Port = device.u_height >= 2 || (device.ports_count || device.ports || 0) === 48
-  const totalPortCount = is48Port ? 48 : (device.ports_count || device.ports || 24)
+  // 归一化为数值：上游可能传入空数组 ports:[]（truthy）或 ports_count:0，需避免 portsPerRow 退化为 0/NaN
+  const rawPortCount = Number(device.ports_count) || (Array.isArray(device.ports) ? device.ports.length : Number(device.ports)) || 24
+  const totalPortCount = is48Port ? 48 : rawPortCount
   const rows = is48Port ? 2 : 1
   const portsPerRow = totalPortCount / rows
   const groupCount = portsPerRow / 6

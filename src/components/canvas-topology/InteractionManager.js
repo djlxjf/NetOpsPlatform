@@ -147,19 +147,14 @@ export class InteractionManager {
       newX = this._snapToGrid(newX)
       newY = this._snapToGrid(newY)
 
-      // 拖拽选中的多个节点
+      // 拖拽选中的多个节点：以 dragTarget 的位移（dragStart → newX/Y）为统一平移量作用于所有选中节点
+      const deltaX = newX - this.dragStart.x
+      const deltaY = newY - this.dragStart.y
       for (const nodeId of this.store.selectedNodeIds) {
         const node = this.store.getNodeById(nodeId)
         if (node) {
-          const dx = nodeId === this.dragTarget.id ? newX - this.dragTarget.x : newX - this.dragTarget.x
-          const dy = nodeId === this.dragTarget.id ? newY - this.dragTarget.y : newY - this.dragTarget.y
-          if (nodeId === this.dragTarget.id) {
-            node.x = newX
-            node.y = newY
-          } else {
-            node.x += (nodeId === this.dragTarget.id ? 0 : worldPos.x - this.dragStart.x - this.dragOffset.x)
-            node.y += (nodeId === this.dragTarget.id ? 0 : worldPos.y - this.dragStart.y - this.dragOffset.y)
-          }
+          node.x += deltaX
+          node.y += deltaY
           node.fixed = true
         }
       }
@@ -198,9 +193,12 @@ export class InteractionManager {
   _onMouseUp(e) {
     if (this.isDragging) {
       this.isDragging = false
-      // 拖拽结束：坐标写回 layout store（持久化）
+      // 拖拽结束：所有被拖动的选中节点坐标写回 layout store（多选拖拽时其余节点原先仅改内存坐标，会回弹丢失）
       if (this.dragTarget && typeof this.store.setNodePosition === 'function') {
-        this.store.setNodePosition(this.dragTarget.id, this.dragTarget.x, this.dragTarget.y, true)
+        for (const nodeId of this.store.selectedNodeIds) {
+          const n = this.store.getNodeById(nodeId)
+          if (n) this.store.setNodePosition(nodeId, n.x, n.y, true)
+        }
       }
       this.dragTarget = null
       this.store.save?.()
@@ -285,7 +283,10 @@ export class InteractionManager {
 
   /** 键盘事件 */
   _onKeyDown(e) {
-    if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return
+    if (!e.target) return
+    const tag = e.target.tagName
+    // 输入框 / 下拉框 / 富文本获得焦点时不拦截按键，避免误触发删除等动作
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || e.target.isContentEditable) return
 
     // Delete / Backspace 删除：边 → 断开连接；节点 → 删设备（带确认，由 TopologyView 处理）
     if (e.key === 'Delete' || e.key === 'Backspace') {

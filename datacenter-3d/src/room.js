@@ -506,11 +506,14 @@ function makeAntiStaticFloorTexture(base = '#8d949a') {
 }
 
 // ---- 防火门共享材质（钢质双开防火门，移植自源页机房门） ----
-const MAT_DOOR_FRAME = new THREE.MeshStandardMaterial({ color: 0x5a6169, roughness: 0.50, metalness: 0.50 });
-const MAT_DOOR_LEAF = new THREE.MeshStandardMaterial({ color: 0x7c848c, roughness: 0.56, metalness: 0.38 });
-const MAT_DOOR_STEEL = new THREE.MeshStandardMaterial({ color: 0xc4cad0, roughness: 0.26, metalness: 0.95 });
-const MAT_DOOR_GLASS = new THREE.MeshStandardMaterial({ color: 0x101a22, roughness: 0.07, metalness: 0.02, transparent: true, opacity: 0.26, envMapIntensity: 1.7 });
-const MAT_DOOR_PLATE = new THREE.MeshStandardMaterial({ color: 0x1b1f23, roughness: 0.48, metalness: 0.34 });
+// 模块级常量：跨 Room 实例共享，须标记 userData.shared，
+// 否则场景 dispose 遍历（scene.js:149-161）会 dispose 它们，导致重挂后
+// 复用的材质 GPU 资源被释放、被迫一次性重编译着色器（与 rackModel._M 同一约定）。
+const MAT_DOOR_FRAME = new THREE.MeshStandardMaterial({ color: 0x5a6169, roughness: 0.50, metalness: 0.50, userData: { shared: true } });
+const MAT_DOOR_LEAF = new THREE.MeshStandardMaterial({ color: 0x7c848c, roughness: 0.56, metalness: 0.38, userData: { shared: true } });
+const MAT_DOOR_STEEL = new THREE.MeshStandardMaterial({ color: 0xc4cad0, roughness: 0.26, metalness: 0.95, userData: { shared: true } });
+const MAT_DOOR_GLASS = new THREE.MeshStandardMaterial({ color: 0x101a22, roughness: 0.07, metalness: 0.02, transparent: true, opacity: 0.26, envMapIntensity: 1.7, userData: { shared: true } });
+const MAT_DOOR_PLATE = new THREE.MeshStandardMaterial({ color: 0x1b1f23, roughness: 0.48, metalness: 0.34, userData: { shared: true } });
 
 function makeFireDoorSignTexture(rating) {
   const c = document.createElement('canvas');

@@ -208,16 +208,23 @@ export class EdgeRenderer {
     ctx.fillText(bLabel, bLabelX, bLabelY + 4)
   }
 
-  /** 绘制标签背景 */
+  /** 绘制标签背景（兼容旧浏览器：roundRect 不可用则退回普通矩形） */
   _drawLabelBg(ctx, text, x, y, style) {
     const metrics = ctx.measureText(text)
     const pad = 4
     const bw = metrics.width + pad * 2
     const bh = 18
     ctx.fillStyle = style.bg
-    ctx.beginPath()
-    ctx.roundRect(x - bw / 2, y - bh / 2, bw, bh, 3)
-    ctx.fill()
+    const rx = x - bw / 2
+    const ry = y - bh / 2
+    if (typeof ctx.roundRect === 'function') {
+      ctx.beginPath()
+      ctx.roundRect(rx, ry, bw, bh, 3)
+      ctx.fill()
+    } else {
+      // Chrome 99+/Safari 16.4+ 以下无 roundRect，退回矩形保证可见
+      ctx.fillRect(rx, ry, bw, bh)
+    }
   }
 
   /** 渲染中间线缆标签 */

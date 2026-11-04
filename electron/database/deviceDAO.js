@@ -18,10 +18,22 @@ const crypto = require('crypto')
 let _safeStorage = null
 try { _safeStorage = require('electron').safeStorage } catch (e) { _safeStorage = null }
 
-// 应用级派生密钥（降级加密用，不依赖 OS 密钥链；与打包产物一同分发）
-const DERIVED_PASSPHRASE = 'NetOpsPlatform-derived-key-v1'
-const DERIVED_SALT = 'netops-static-salt-v1'
+// 应用级派生密钥（降级加密用，不依赖 OS 密钥链）。
+// 默认仍保留原静态值以维持历史 dk: 密文可读，但优先采用环境变量注入的密钥，
+// 避免所有安装共用同一硬编码密钥（可由 NETOPS_DERIVED_PASSPHRASE/SALT 覆盖）。
+const DERIVED_PASSPHRASE = process.env.NETOPS_DERIVED_PASSPHRASE || 'NetOpsPlatform-derived-key-v1'
+const DERIVED_SALT = process.env.NETOPS_DERIVED_SALT || 'netops-static-salt-v1'
 let _derivedKey = null
+// 安全提示：未通过环境变量注入密钥时，所有安装共用同一硬编码派生密钥（c4#2）。
+// 注意：不可直接改为随机盐/强制 env —— 既存 dk: 密文正是用该静态盐加密，改默认值将导致历史凭据无法解密（数据丢失）。
+// 故此处仅告警，推荐生产环境设置 NETOPS_DERIVED_PASSPHRASE / NETOPS_DERIVED_SALT。
+if (!process.env.NETOPS_DERIVED_PASSPHRASE || !process.env.NETOPS_DERIVED_SALT) {
+  console.warn(
+    '[deviceDAO] 未设置 NETOPS_DERIVED_PASSPHRASE / NETOPS_DERIVED_SALT，' +
+    '降级加密使用硬编码默认密钥，所有安装共用同一密钥，存在凭据被离线破解风险。' +
+    '请在部署环境注入上述环境变量以提升安全性。'
+  )
+}
 function getDerivedKey() {
   if (_derivedKey) return _derivedKey
   _derivedKey = crypto.pbkdf2Sync(DERIVED_PASSPHRASE, DERIVED_SALT, 100000, 32, 'sha256')
@@ -81,10 +93,55 @@ function decCred(raw) {
   try { return JSON.parse(raw) } catch (e) { return null }
 }
 
+// monitor_config 写入时经过 JSON.stringify，读取端需还原为对象，避免前端拿到字符串
+function parseMonitorConfig(raw) {
+  if (typeof raw === 'string') {
+    try { return JSON.parse(raw) } catch (e) { return raw }
+  }
+  return raw
+}
+
+// monitor_config 内的敏感字段（SNMP 团体名 / v3 认证口令 / v3 加密口令）按 credentials
+// 同等强度加密落库，避免明文保存设备接入凭据。其余配置项（阈值、轮询周期等）不加密。
+const SENSITIVE_MONITOR_KEYS = ['community', 'v3AuthPass', 'v3PrivPass']
+
+// 加密 monitor_config：仅对敏感字段且为「非空字符串」时加密；空值保持原样（不写 enc 占位）
+function encryptMonitorConfig(obj) {
+  if (!obj || typeof obj !== 'object') return obj
+  const out = Array.isArray(obj) ? obj.slice() : Object.assign({}, obj)
+  for (const k of SENSITIVE_MONITOR_KEYS) {
+    const v = out[k]
+    if (typeof v === 'string' && v.trim() !== '') out[k] = encCred(v)
+  }
+  return out
+}
+
+// 解密 monitor_config：把 enc:/dk: 密文还原为明文（与 credentials 解密保持一致），
+// 前端以 type=password 呈现，不回显明文。
+function decryptMonitorConfig(obj) {
+  if (!obj || typeof obj !== 'object') return obj
+  const out = Array.isArray(obj) ? obj.slice() : Object.assign({}, obj)
+  for (const k of SENSITIVE_MONITOR_KEYS) {
+    const v = out[k]
+    if (typeof v === 'string' && (v.startsWith('enc:') || v.startsWith('dk:'))) {
+      out[k] = decCred(v)
+    }
+  }
+  return out
+}
+
+// 读取端统一入口：解析 + 敏感字段解密
+function restoreMonitorConfig(raw) {
+  const parsed = parseMonitorConfig(raw)
+  return decryptMonitorConfig(parsed)
+}
+
 // devices 表可写列白名单（UPDATE 时仅接受白名单内的键，防止列标识符注入）
 const DEVICE_COLUMNS = [
   'name', 'type', 'vendor', 'model', 'ip', 'mac', 'sn', 'status',
-  'location', 'rack_id', 'rack_position', 'description', 'credentials', 'monitor_config'
+  'location', 'rack_id', 'rack_position', 'description', 'project_id', 'credentials', 'monitor_config',
+  // P1：机柜 3D 位置绑定桥接列（资产态 → 数智机房可视化态）
+  'dc_rack_id', 'dc_u_start', 'dc_u_size'
 ]
 
 class DeviceDAO {
@@ -110,11 +167,11 @@ class DeviceDAO {
     const stmt = db.prepare(`
       INSERT INTO devices (
         id, name, type, vendor, model, ip, mac, sn,
-        status, location, rack_id, rack_position, description, credentials,
+        status, location, rack_id, rack_position, description, project_id, credentials,
         monitor_config
       ) VALUES (
         @id, @name, @type, @vendor, @model, @ip, @mac, @sn,
-        @status, @location, @rack_id, @rack_position, @description, @credentials,
+        @status, @location, @rack_id, @rack_position, @description, @project_id, @credentials,
         @monitor_config
       )
     `)
@@ -133,8 +190,9 @@ class DeviceDAO {
       rack_id: device.rack_id || null,
       rack_position: device.rack_position || null,
       description: device.description || null,
+      project_id: device.project_id || null,
       credentials: encCred(device.credentials),
-      monitor_config: device.monitor_config ? (typeof device.monitor_config === 'string' ? device.monitor_config : JSON.stringify(device.monitor_config)) : null
+      monitor_config: device.monitor_config ? (typeof device.monitor_config === 'string' ? device.monitor_config : JSON.stringify(encryptMonitorConfig(device.monitor_config))) : null
     })
     
     return this.findById(device.id)
@@ -154,6 +212,10 @@ class DeviceDAO {
       if (key === 'credentials' && typeof updates[key] === 'object') {
         fields.push(`${key} = @${key}`)
         params[key] = encCred(updates[key])
+      } else if (key === 'monitor_config') {
+        fields.push(`${key} = @${key}`)
+        const mc = updates[key]
+        params[key] = (mc && typeof mc === 'object') ? JSON.stringify(encryptMonitorConfig(mc)) : mc
       } else {
         fields.push(`${key} = @${key}`)
         params[key] = updates[key]
@@ -194,6 +256,25 @@ class DeviceDAO {
   }
 
   /**
+   * 删除指定项目下的全部设备（多项目隔离级联清理：删除项目时调用）。
+   * 仅删除带该项目 project_id 的设备；历史遗留 NULL 设备不在此范围内，避免误删共享数据。
+   * @param {string} projectId - 项目 id（与 authStore.currentUser.username 一致）
+   * @returns {number} 实际删除条数
+   */
+  deleteByProject(projectId) {
+    const db = this.getDB()
+    // 先删除该项目设备的指标/派生数据（均经 device_id 关联）：
+    // device_metrics / port_stats / syslog_events / alerts / config_backups 等借 FK ON DELETE CASCADE 自动清理；
+    // metric_rollups 与 flow_summary 仅有 device_id、无外键级联，须显式清理避免孤儿行。
+    db.prepare('DELETE FROM device_metrics WHERE device_id IN (SELECT id FROM devices WHERE project_id = ?)').run(projectId)
+    db.prepare('DELETE FROM metric_rollups WHERE device_id IN (SELECT id FROM devices WHERE project_id = ?)').run(projectId)
+    db.prepare('DELETE FROM flow_summary WHERE device_id IN (SELECT id FROM devices WHERE project_id = ?)').run(projectId)
+    // 最后删除设备本体
+    const info = db.prepare('DELETE FROM devices WHERE project_id = ?').run(projectId)
+    return info.changes || 0
+  }
+
+  /**
    * 根据 ID 查找设备
    */
   findById(id) {
@@ -203,6 +284,7 @@ class DeviceDAO {
     
     if (device) {
       device.credentials = decCred(device.credentials)
+      device.monitor_config = restoreMonitorConfig(device.monitor_config)
     }
     
     return device
@@ -234,7 +316,14 @@ class DeviceDAO {
       sql += ' AND rack_id = @rack_id'
       params.rack_id = filters.rack_id
     }
-    
+
+    // 多项目隔离：按项目过滤。历史遗留无 project_id（NULL）的设备视为全项目共享，
+    // 仍保留显示，避免升级后既有设备“消失”；新增设备均带 project_id 被正确隔离。
+    if (filters.project_id) {
+      sql += ' AND (project_id = @project_id OR project_id IS NULL)'
+      params.project_id = filters.project_id
+    }
+
     sql += ' ORDER BY created_at DESC'
     
     // 可选分页：仅当显式传入正整数 limit 时附加 LIMIT/OFFSET（缺省行为不变）
@@ -250,9 +339,10 @@ class DeviceDAO {
     const stmt = db.prepare(sql)
     const devices = stmt.all(params)
     
-    // 解析 credentials（解密；旧明文自动兼容）
+    // 解析 credentials（解密；旧明文自动兼容）与 monitor_config（还原对象）
     devices.forEach(device => {
       device.credentials = decCred(device.credentials)
+      device.monitor_config = restoreMonitorConfig(device.monitor_config)
     })
     
     return devices
@@ -268,6 +358,7 @@ class DeviceDAO {
     
     if (device) {
       device.credentials = decCred(device.credentials)
+      device.monitor_config = restoreMonitorConfig(device.monitor_config)
     }
     
     return device
@@ -286,7 +377,7 @@ class DeviceDAO {
       WHERE id = @id
     `)
     
-    return stmt.run({ id, status })
+    stmt.run({ id, status })
     return this.findById(id)
   }
 

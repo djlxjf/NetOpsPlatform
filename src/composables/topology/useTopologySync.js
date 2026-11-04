@@ -108,7 +108,16 @@ export function buildTopologyNodes(devices, positions = {}, activeAlertIds = nul
       vendor: device.vendor || '',
       model: device.model || '',
       uHeight: Number(device.u_height || device.uSize || 1),
-      ports: [], // 装饰点用，不参与连线逻辑
+      // 端口锚点：派生节点本身不带端口明细，这里按节点四边合成 4 个以太网口锚点，
+      // 供 HitTest.hitPort 命中、InteractionManager 由此发起画布拖拽连线（核心连线功能依赖此数据）。
+      // 锚点 id 用 eth1~eth4（均为以太网，与 InteractionManager 默认的以太网连线/目标端口 eth1 一致）。
+      // 注意：NodeRenderer 已不再绘制端口圆点（无外框风格），合成锚点只用于命中与连线，不会改变视觉。
+      ports: [
+        { id: 'eth1', side: 'top' },
+        { id: 'eth2', side: 'right' },
+        { id: 'eth3', side: 'bottom' },
+        { id: 'eth4', side: 'left' }
+      ],
       fixed,
       layerId: ''
     }

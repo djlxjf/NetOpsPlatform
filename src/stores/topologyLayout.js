@@ -155,9 +155,11 @@ export const useTopologyLayoutStore = defineStore('topologyLayout', () => {
       // Electron 环境双写落库（与 devices/portState 模式一致）
       if (window.electronAPI?.dbSaveUserData) {
         try {
-          window.electronAPI.dbSaveUserData(getCurrentUsername(), 'topologyLayout', data)
+          window.electronAPI.dbSaveUserData(getCurrentUsername(), 'topologyLayout', data).catch(e =>
+            console.error('[TopologyLayout] 落库失败:', e)
+          )
         } catch (e) {
-          // 忽略落库失败（web 环境无此 API）
+          // 忽略同步调用异常（web 环境无此 API）
         }
       }
     } catch (e) {

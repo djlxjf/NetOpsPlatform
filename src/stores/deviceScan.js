@@ -91,6 +91,7 @@ export const useDeviceScanStore = defineStore('deviceScan', () => {
         const result = await window.electronAPI.startDeviceScan(options)
 
         if (result.success) {
+          isScanning.value = false
           // 过滤黑名单设备：用户手动删除的设备不再显示在扫描结果中
           foundDevices.value = (result.devices || []).filter(d => !isDeviceBlacklisted(d))
           scanStatus.value = 'completed'
@@ -98,6 +99,7 @@ export const useDeviceScanStore = defineStore('deviceScan', () => {
           scanMessage.value = `扫描完成，发现 ${foundDevices.value.length} 个设备`
           return { success: true, devices: foundDevices.value }
         } else {
+          isScanning.value = false
           scanStatus.value = 'error'
           scanError.value = result.error || '扫描失败'
           scanMessage.value = result.error || '扫描失败'
@@ -139,17 +141,23 @@ export const useDeviceScanStore = defineStore('deviceScan', () => {
   /**
    * 监听扫描事件（在组件mounted时调用）
    */
+  // 监听器仅绑定一次（单例守卫），避免重复 setup 叠加多个 ipcRenderer 监听导致回调重复触发
+  let listenersBound = false
+  const scanHandlers = {}
+
   function setupListeners() {
+    if (listenersBound) return
+    listenersBound = true
+
     // 扫描清空事件
     if (window.electronAPI?.onScanClear) {
-      window.electronAPI.onScanClear(() => {
-        clearResults()
-      })
+      scanHandlers.clear = () => clearResults()
+      window.electronAPI.onScanClear(scanHandlers.clear)
     }
 
     // 扫描状态变化
     if (window.electronAPI?.onScanStatus) {
-      window.electronAPI.onScanStatus((data) => {
+      scanHandlers.status = (data) => {
         scanStatus.value = data.status
 
         if (data.status === 'starting') {
@@ -167,37 +175,48 @@ export const useDeviceScanStore = defineStore('deviceScan', () => {
           scanError.value = data.error || '扫描失败'
           scanMessage.value = data.error || '扫描失败'
         }
-      })
+      }
+      window.electronAPI.onScanStatus(scanHandlers.status)
     }
 
     // 发现设备
     if (window.electronAPI?.onDeviceFound) {
-      window.electronAPI.onDeviceFound((device) => {
+      scanHandlers.found = (device) => {
         // 去重添加
         const exists = foundDevices.value.some(d => d.ip === device.ip)
         if (!exists) {
           foundDevices.value.push(device)
         }
-      })
+      }
+      window.electronAPI.onDeviceFound(scanHandlers.found)
     }
 
     // 扫描进度
     if (window.electronAPI?.onScanProgress) {
-      window.electronAPI.onScanProgress((data) => {
+      scanHandlers.progress = (data) => {
         scanProgress.completed = data.completed || 0
         scanProgress.total = data.total || 0
         if (data.stage) scanStage.value = data.stage
         if (data.message) scanMessage.value = data.message
-      })
+      }
+      window.electronAPI.onScanProgress(scanHandlers.progress)
     }
   }
 
   /**
    * 移除事件监听器（在组件unmounted时调用）
+   * 优先使用 API 提供的 remove* 方法；若 preload 未暴露移除接口，则重置守卫，
+   * 保证后续重新 setup 时不会叠加重复监听。
    */
   function removeListeners() {
-    // 空实现，因为当前监听方式不支持移除
-    // 如果需要支持移除，需要保存回调引用并使用 removeListener
+    if (!listenersBound) return
+    listenersBound = false
+    const api = window.electronAPI || {}
+    if (api.onScanClear && api.removeScanClear) api.removeScanClear(scanHandlers.clear)
+    if (api.onScanStatus && api.removeScanStatus) api.removeScanStatus(scanHandlers.status)
+    if (api.onDeviceFound && api.removeDeviceFound) api.removeDeviceFound(scanHandlers.found)
+    if (api.onScanProgress && api.removeScanProgress) api.removeScanProgress(scanHandlers.progress)
+    for (const k in scanHandlers) delete scanHandlers[k]
   }
 
   /**

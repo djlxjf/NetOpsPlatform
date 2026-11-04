@@ -4,7 +4,7 @@
  */
 
 const { networkInterfaces } = require('os')
-const { exec } = require('child_process')
+const { exec, execFile } = require('child_process')
 const { promisify } = require('util')
 const dgram = require('dgram')
 const crypto = require('crypto')
@@ -13,6 +13,20 @@ const http = require('http')
 const https = require('https')
 
 const execAsync = promisify(exec)
+const execFileAsync = promisify(execFile)
+
+// 严格校验 IPv4 地址，拒绝任何含 shell 元字符/主机名/非常规记法的输入。
+// 扫描器收到的 IP 来自局域网 UDP 报文（不可信），必须白名单为纯 IPv4 后才能
+// 作为子进程参数使用，避免命令注入。
+function isValidIPv4(ip) {
+  if (typeof ip !== 'string') return false
+  const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(ip.trim())
+  if (!m) return false
+  return m.slice(1).every(o => {
+    const n = Number(o)
+    return n >= 0 && n <= 255 && String(n) === String(Number(o))
+  })
+}
 
 // 调试日志：仅当设置环境变量 CAMSCAN_DEBUG 时输出，避免在生产路径产生大量噪声日志
 function debugLog(...args) {
@@ -252,9 +266,12 @@ async function getARPTable() {
 
 /** 通过 nbtstat 获取指定IP的MAC地址（ARP表缺失时的备用方案） */
 async function getMACByNbtstat(ip) {
+  if (!isValidIPv4(ip)) return null
   try {
-    const { stdout } = await execAsync(`nbtstat -A ${ip}`, { timeout: 2000, windowsHide: true })
-    const macMatch = stdout.match(/MAC Address\s*=\s*([0-9A-Fa-f:-]{17})/)
+    const { stdout } = await execFileAsync('nbtstat', ['-A', ip], { timeout: 2000, windowsHide: true })
+    // 兼容英文（MAC Address）与中文（MAC 地址）Windows 输出
+    const macMatch = stdout.match(/MAC Address\s*=\s*([0-9A-Fa-f:-]{17})/) ||
+                     stdout.match(/MAC 地址\s*=\s*([0-9A-Fa-f:-]{17})/)
     if (macMatch) {
       return macMatch[1].toLowerCase().replace(/-/g, ':')
     }
@@ -264,8 +281,9 @@ async function getMACByNbtstat(ip) {
 
 /** 通过 getmac 获取指定IP的MAC地址 */
 async function getMACByGetMac(ip) {
+  if (!isValidIPv4(ip)) return null
   try {
-    const { stdout } = await execAsync(`getmac /s ${ip} /v`, { timeout: 2000, windowsHide: true })
+    const { stdout } = await execFileAsync('getmac', ['/s', ip, '/v'], { timeout: 2000, windowsHide: true })
     // getmac 输出格式较复杂，尝试提取
     const lines = stdout.split('\n')
     for (const line of lines) {
@@ -362,11 +380,12 @@ async function getDefaultGateways() {
 function fastPing(ip, timeoutMs = 100) {
   return new Promise((resolve) => {
     const isWin = process.platform === 'win32'
-    const cmd = isWin
-      ? `ping -n 1 -w ${timeoutMs} ${ip}`
-      : `ping -c 1 -W ${Math.max(1, Math.ceil(timeoutMs / 1000))} ${ip}`
+    if (!isValidIPv4(ip)) { resolve({ ip, online: false }); return }
+    const args = isWin
+      ? ['-n', '1', '-w', String(timeoutMs), ip]
+      : ['-c', '1', '-W', String(Math.max(1, Math.ceil(timeoutMs / 1000))), ip]
 
-    const child = exec(cmd, {
+    const child = execFile('ping', args, {
       timeout: timeoutMs + 500,
       encoding: 'buffer',
       windowsHide: true
@@ -982,7 +1001,10 @@ async function discoverHikvisionSADP(timeoutMs = 3000) {
               const ipv4Match = response.match(/<IPv4Address>([^<]+)<\/IPv4Address>/)
               const softVerMatch = response.match(/<SoftwareVersion>([^<]+)<\/SoftwareVersion>/)
 
-              const deviceIp = ipv4Match ? ipv4Match[1].trim() : ip
+              const rawIp = ipv4Match ? ipv4Match[1].trim() : ip
+              // 校验报文中的 IPv4Address 确为合法 IPv4，否则回退到真实 sender 地址，
+              // 避免伪造 SADP 报文向前端注入任意显示内容污染资产库。
+              const deviceIp = isValidIPv4(rawIp) ? rawIp : ip
               const mac = macMatch ? macMatch[1].trim().toLowerCase().replace(/-/g, ':') : ''
               const model = descMatch ? descMatch[1].trim() : ''
               const serial = snMatch ? snMatch[1].trim() : ''
@@ -1225,6 +1247,11 @@ async function fetchUPnPDeviceDescription(upnpDevices, timeoutMs = 300) {
     if (!dev.location) continue
     try {
       const url = new URL(dev.location)
+      // SSRF 防护：仅允许 http/https，并拒绝指向本机回环的 LOCATION
+      // （局域网攻击者可用伪造 SSDP 报文诱导主进程访问 127.0.0.1 管理面）。
+      if (url.protocol !== 'http:' && url.protocol !== 'https:') continue
+      const host = url.hostname.toLowerCase()
+      if (host === 'localhost' || host === '::1' || host === '127.0.0.1' || host.startsWith('127.')) continue
       const options = {
         hostname: url.hostname,
         port: url.port || 80,
@@ -2580,7 +2607,6 @@ const ENTERPRISE_SYSDESCR = {
   // TP-Link 企业级
   tplink_ent: { patterns: [/TP-Link.*(?:JetStream|Switch|Managed|Smart)/i, /JetStream/i, /T\d{4}G/], vendor: 'TP-Link' },
   // 中兴
-  zte: { patterns: [/ZTE/i, /ZXR10/i, /ZXR\d{2}/i], vendor: '中兴' },
   // 博科/Extreme
   brocade: { patterns: [/Brocade/i, /Extreme/i, /EXOS/i, /Summit/i], vendor: 'Extreme/Brocade' },
   // Dell
@@ -2634,26 +2660,31 @@ function snmpGetSysDescr(ip, community = 'public', timeoutMs = 1500) {
       }
 
       // 构建 SNMP v1 GetRequest: OID 1.3.6.1.2.1.1.1.0 (sysDescr)
-      const oid = [0x2b, 0x06, 0x01, 0x02, 0x01, 0x01, 0x01, 0x00]
-      const oidEnc = oid.map(b => {
-        if (b <= 0x7f) return [b]
-        // 简化OID编码（标准MIB-2 OID各字节均<128）
-        return [b]
-      }).flat()
-
+      // 构建合法的 SNMP v1 GetRequest（ASN.1/BER）: OID 1.3.6.1.2.1.1.1.0 (sysDescr)
+      const seq = (...bufs) => {
+        const b = Buffer.concat(bufs)
+        return Buffer.concat([Buffer.from([0x30, b.length]), b])
+      }
+      const oid = Buffer.from([0x2b, 0x06, 0x01, 0x02, 0x01, 0x01, 0x01, 0x00])
       const communityEnc = Buffer.from(community, 'ascii')
-      // SNMP PDU body
-      const pduBody = Buffer.from([
-        0x04, oidEnc.length, ...oidEnc,
-        0x05, 0x00  // null value
+      // varbind: SEQUENCE { OID(0x06) sysDescr, NULL(0x05 0x00) }
+      const varbind = seq(Buffer.from([0x06, oid.length]), oid, Buffer.from([0x05, 0x00]))
+      // varbind list: SEQUENCE { varbind }
+      const varbindList = seq(varbind)
+      // GetRequest-PDU (0xA0): request-id + error-status + error-index + varbind list
+      const pduInner = Buffer.concat([
+        Buffer.from([0x02, 0x01, 0x01]), // request-id = 1
+        Buffer.from([0x02, 0x01, 0x00]), // error-status = 0
+        Buffer.from([0x02, 0x01, 0x00]), // error-index = 0
+        varbindList
       ])
-      const pduHeader = Buffer.from([
-        0x30, pduBody.length + 10,
-        0x02, 0x01, 0x00,  // version v1
-        0x04, communityEnc.length, ...communityEnc,
-        0xA0, pduBody.length
-      ])
-      const packet = Buffer.concat([pduHeader, pduBody])
+      const pdu = Buffer.concat([Buffer.from([0xA0, pduInner.length]), pduInner])
+      // 外层 SEQUENCE: { version, community, pdu }
+      const packet = seq(
+        Buffer.from([0x02, 0x01, 0x00]), // version v1
+        Buffer.concat([Buffer.from([0x04, communityEnc.length]), communityEnc]),
+        pdu
+      )
 
       socket.on('message', (msg) => {
         try {
@@ -2735,7 +2766,9 @@ function detectManagementService(ip, port = 22, timeoutMs = 1000) {
           finish({ service: 'unknown-tcp', banner, adminAccess: false })
         }
       })
-      setTimeout(() => finish({ service: port === 22 ? 'ssh' : 'telnet', adminAccess: true }), 300)
+      // 连接成功但 300ms 内未收到 banner：仅说明端口开放，不能判定为可管理设备，
+      // 避免任何开放 22/23 的服务被误报为可管理网络设备。
+      setTimeout(() => finish({ service: port === 22 ? 'ssh' : 'telnet', banner: '', adminAccess: false }), 300)
     })
     socket.once('timeout', () => finish(null))
     socket.once('error', () => finish(null))

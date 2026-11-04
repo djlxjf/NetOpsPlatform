@@ -23,6 +23,8 @@ export class HitTest {
   }
 
   /** 检测是否命中端口
+   *  端口命中基于节点四方位几何（上/右/下/左），与 NodeRenderer 的绘制解耦：
+   *  端口标记不再由渲染器绘制（_renderPortDots 已移除），故命中判定独立于任何绘制方法。
    *  @returns {null|{node: object, portId: string, portIndex: number}}
    */
   hitPort(node, wx, wy) {

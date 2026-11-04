@@ -391,11 +391,14 @@
 
         <el-form-item label="通知渠道">
           <el-checkbox-group v-model="newRule.channels">
-            <el-checkbox label="sms">短信</el-checkbox>
             <el-checkbox label="email">邮件</el-checkbox>
             <el-checkbox label="wechat">企业微信</el-checkbox>
             <el-checkbox label="dingtalk">钉钉</el-checkbox>
+            <el-checkbox label="sms" disabled>短信（未实现）</el-checkbox>
           </el-checkbox-group>
+          <div class="channel-hint">
+            注：短信(sms)渠道尚未对接服务商，已勾选短信的升级规则将通过其他已启用渠道发送，不会静默丢失。
+          </div>
         </el-form-item>
 
         <el-form-item label="重复间隔">
@@ -560,8 +563,12 @@ async function handleSaveEmail() {
   } catch {
     return
   }
-  await notiStore.updateEmailConfig({ ...emailForm })
-  ElMessage.success('邮件配置已保存')
+  try {
+    await notiStore.updateEmailConfig({ ...emailForm })
+    ElMessage.success('邮件配置已保存')
+  } catch (e) {
+    ElMessage.error('邮件配置保存失败：' + (e?.message || e))
+  }
 }
 
 async function handleTestEmail() {
@@ -586,8 +593,12 @@ async function handleSaveWechat() {
   } catch {
     return
   }
-  await notiStore.updateWebhookConfig('wechat', { ...wechatForm })
-  ElMessage.success('企业微信配置已保存')
+  try {
+    await notiStore.updateWebhookConfig('wechat', { ...wechatForm })
+    ElMessage.success('企业微信配置已保存')
+  } catch (e) {
+    ElMessage.error('企业微信配置保存失败：' + (e?.message || e))
+  }
 }
 
 async function handleTestWechat() {
@@ -612,8 +623,12 @@ async function handleSaveDingtalk() {
   } catch {
     return
   }
-  await notiStore.updateWebhookConfig('dingtalk', { ...dingtalkForm })
-  ElMessage.success('钉钉配置已保存')
+  try {
+    await notiStore.updateWebhookConfig('dingtalk', { ...dingtalkForm })
+    ElMessage.success('钉钉配置已保存')
+  } catch (e) {
+    ElMessage.error('钉钉配置保存失败：' + (e?.message || e))
+  }
 }
 
 async function handleTestDingtalk() {
@@ -667,27 +682,39 @@ function handleAddRule() {
 }
 
 async function handleSaveRule() {
-  if (editingRuleId.value) {
-    await notiStore.updateEscalationRule(editingRuleId.value, { ...newRule })
-    ElMessage.success('规则已更新')
-  } else {
-    await notiStore.addEscalationRule({ ...newRule })
-    ElMessage.success('规则已添加')
+  try {
+    if (editingRuleId.value) {
+      await notiStore.updateEscalationRule(editingRuleId.value, { ...newRule })
+      ElMessage.success('规则已更新')
+    } else {
+      await notiStore.addEscalationRule({ ...newRule })
+      ElMessage.success('规则已添加')
+    }
+    Object.assign(escalationForm, notiStore.notificationConfig.escalation || {})
+    ruleDialogVisible.value = false
+  } catch (e) {
+    ElMessage.error('升级规则保存失败：' + (e?.message || e))
   }
-  Object.assign(escalationForm, notiStore.notificationConfig.escalation)
-  ruleDialogVisible.value = false
 }
 
 function handleDeleteRule(ruleId) {
-  notiStore.deleteEscalationRule(ruleId)
-  Object.assign(escalationForm, notiStore.notificationConfig.escalation)
-  ElMessage.success('规则已删除')
+  try {
+    notiStore.deleteEscalationRule(ruleId)
+    Object.assign(escalationForm, notiStore.notificationConfig.escalation || {})
+    ElMessage.success('规则已删除')
+  } catch (e) {
+    ElMessage.error('升级规则删除失败：' + (e?.message || e))
+  }
 }
 
 async function handleClearLogs() {
-  await notiStore.clearLogs()
-  logPage.value = 1
-  ElMessage.success('日志已清空')
+  try {
+    await notiStore.clearLogs()
+    logPage.value = 1
+    ElMessage.success('日志已清空')
+  } catch (e) {
+    ElMessage.error('日志清空失败：' + (e?.message || e))
+  }
 }
 
 function getLevelType(level) {
@@ -748,6 +775,13 @@ function formatTime(timestamp) {
 <style lang="scss" scoped>
 .notification-container {
   padding: 0;
+}
+
+.channel-hint {
+  margin-top: 6px;
+  font-size: 12px;
+  color: #e6a23c;
+  line-height: 1.5;
 }
 
 .stats-grid {

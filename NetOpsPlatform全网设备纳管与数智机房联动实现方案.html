@@ -1,0 +1,879 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>NetOpsPlatform 全网设备纳管与数智机房联动实现方案（架构设计）</title>
+<style>
+/* ========== Reset & Base ========== */
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+html { min-height: 100%; }
+body {
+  position: relative;
+  font-family: -apple-system, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Segoe UI", "Noto Sans SC", sans-serif;
+  color: #1f2d3d;
+  line-height: 1.7;
+  -webkit-font-smoothing: antialiased;
+  max-width: 920px;
+  margin: 0 auto;
+  padding: 40px 24px;
+  background: linear-gradient(160deg, #f8fafc 0%, #ffffff 45%, #cfe0f5 100%);
+  min-height: 100vh;
+}
+body::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background:
+    radial-gradient(ellipse 45% 35% at 12% 8%, rgba(255,255,255,0.55) 0%, transparent 60%),
+    radial-gradient(ellipse 40% 30% at 88% 90%, rgba(255,255,255,0.45) 0%, transparent 55%);
+}
+body > * { position: relative; z-index: 1; }
+
+/* ========== 封面 Hero ========== */
+.title {
+  position: relative;
+  overflow: hidden;
+  padding: 56px 40px;
+  text-align: center;
+  background: linear-gradient(135deg, #1e3a5f 0%, #3b82f6 50%, #4f8ef7 100%);
+  color: #ffffff;
+  border-radius: 16px;
+  margin-bottom: 24px;
+  box-shadow: 0 4px 20px rgba(0,0,0,0.12);
+}
+.title::before {
+  content: '';
+  position: absolute; inset: 0;
+  background:
+    radial-gradient(ellipse 70% 55% at 18% 82%, rgba(255,255,255,0.12) 0%, transparent 60%),
+    radial-gradient(ellipse 55% 40% at 82% 18%, rgba(255,255,255,0.08) 0%, transparent 55%);
+  pointer-events: none;
+}
+.title > * { position: relative; z-index: 1; }
+.title h1 { font-size: 29px; font-weight: 800; margin: 0 0 14px 0; letter-spacing: 1px; color: #ffffff; }
+.title .accent-line { width: 48px; height: 3px; background: rgba(255,255,255,0.85); margin: 0 auto 18px; border-radius: 2px; }
+.title p { font-size: 15px; color: rgba(255,255,255,0.88); margin: 0; line-height: 1.7; }
+
+/* ========== 章节标题 ========== */
+h1.heading {
+  font-size: 25px;
+  color: #0f1e33;
+  margin: 42px 0 16px 0;
+  font-weight: 700;
+  border-left: 4px solid #3b82f6;
+  padding-left: 16px;
+}
+h2.heading {
+  font-size: 19px;
+  color: #0f1e33;
+  margin: 30px 0 12px;
+  padding-bottom: 8px;
+  border-bottom: 2px solid #c9d6f3;
+  font-weight: 600;
+  line-height: 1.5;
+}
+h3.heading { font-size: 15.5px; color: #2563eb; margin: 20px 0 8px; font-weight: 600; }
+
+/* ========== 正文 / 列表 ========== */
+.paragraph { font-size: 15px; color: #1f2d3d; line-height: 1.8; margin: 0 0 14px 0; }
+.list { margin: 0 0 16px 0; padding-left: 24px; font-size: 14.5px; color: #1f2d3d; line-height: 1.85; }
+.list li { margin-bottom: 6px; }
+.list li::marker { color: #3b82f6; }
+
+/* ========== 正文区容器 ========== */
+.doc-section {
+  background: #ffffff;
+  border-radius: 14px;
+  padding: 24px 28px;
+  margin: 0 0 16px 0;
+  box-shadow: 0 2px 12px rgba(0,0,0,0.05);
+}
+.doc-section.alt { background: #e6edf6; box-shadow: none; }
+
+/* ========== callout 与设备端开启项框 ========== */
+.callout {
+  margin: 0 0 16px 0;
+  padding: 16px 24px;
+  background: #e8f0fe;
+  border-left: 4px solid #3b82f6;
+  border-radius: 8px;
+}
+.callout[data-variant="warning"] { background: #FFF3E0; border-left-color: #d97706; }
+.callout[data-variant="tip"] { background: #E8F5E9; border-left-color: #16a34a; }
+.callout p { font-size: 14.5px; color: #1f2d3d; margin: 0; line-height: 1.8; }
+.dev-req {
+  background: #f3f8ff;
+  border: 1.5px dashed #3b82f6;
+  border-radius: 10px;
+  padding: 16px 20px;
+  margin: 14px 0 22px;
+}
+.dev-req .dev-req-title {
+  font-size: 14.5px;
+  font-weight: 700;
+  color: #1e4bb8;
+  margin: 0 0 8px 0;
+}
+.dev-req p { font-size: 13.5px; color: #3a4a5e; margin: 0 0 8px 0; line-height: 1.7; }
+
+/* ========== 表格 ========== */
+.table-wrap {
+  background: #ffffff;
+  border-radius: 12px;
+  box-shadow: 0 2px 12px rgba(0,0,0,0.05);
+  overflow: hidden;
+  margin: 0 0 20px 0;
+}
+.table-caption {
+  padding: 12px 16px;
+  background: linear-gradient(135deg, #c9d6f3, #e8f0fe);
+  color: #0f1e33;
+  font-size: 14px;
+  font-weight: 600;
+  text-align: center;
+  border-bottom: 1px solid #dbe4ef;
+}
+table.table { width: 100%; border-collapse: collapse; font-size: 13.5px; table-layout: fixed; }
+table.table thead th {
+  padding: 12px 12px;
+  text-align: left;
+  background: #c9d6f3;
+  color: #0f1e33;
+  font-weight: 700;
+  border-bottom: 2px solid #dbe4ef;
+  word-break: break-word;
+}
+table.table tbody td { padding: 11px 12px; border-bottom: 1px solid #dbe4ef; color: #1f2d3d; word-break: break-word; line-height: 1.75; vertical-align: top; }
+table.table tbody tr:last-child td { border-bottom: none; }
+table.table tbody tr:hover { background: #e8f0fe; }
+table.table.dense { font-size: 12.5px; }
+table.table.dense thead th { padding: 10px 10px; }
+table.table.dense tbody td { padding: 9px 10px; line-height: 1.7; }
+
+/* ========== 徽章 ========== */
+.sev, .typ, .ph { display: inline-block; font-size: 12px; font-weight: 700; padding: 1px 9px; border-radius: 10px; line-height: 1.7; white-space: nowrap; }
+.ph-p0 { background: #FCE4EC; color: #C62828; }
+.ph-p1 { background: #FFF3E0; color: #E65100; }
+.ph-core { background: #E8F0FE; color: #1E4BB8; }
+.ph-opt { background: #ECEFF1; color: #455A64; }
+.tag-std { background: #E8F5E9; color: #2E7D32; }
+.tag-vendor { background: #FFF3E0; color: #E65100; }
+.tag-verify { background: #FCE4EC; color: #C62828; }
+.mono { font-family: 'Cascadia Code', 'Fira Code', Consolas, monospace; font-size: 12px; }
+.cnt { display: inline-block; font-size: 12.5px; font-weight: 700; color: #2563eb; background: #e8f0fe; border-radius: 10px; padding: 1px 11px; vertical-align: middle; margin-left: 10px; white-space: nowrap; }
+
+/* ========== 架构图 code 块 ========== */
+.code {
+  background: #1e293b;
+  color: #e2e8f0;
+  padding: 18px 22px;
+  border-radius: 10px;
+  font-size: 12px;
+  line-height: 1.55;
+  overflow-x: auto;
+  margin: 0 0 16px 0;
+  font-family: 'Cascadia Code', 'Fira Code', 'SF Mono', Consolas, monospace;
+  white-space: pre;
+}
+
+/* ========== stat ========== */
+.stat-grid { display: flex; gap: 12px; margin: 0 0 16px 0; flex-wrap: wrap; }
+.stat {
+  flex: 1;
+  min-width: 130px;
+  text-align: center;
+  padding: 18px 12px;
+  background: #ffffff;
+  border-radius: 12px;
+  box-shadow: 0 2px 12px rgba(0,0,0,0.06);
+  border-top: 3px solid #3b82f6;
+}
+.stat .num { font-size: 24px; color: #3b82f6; font-weight: 800; line-height: 1.1; }
+.stat .label { font-size: 12px; color: #5b6b80; margin-top: 6px; }
+
+/* ========== TOC ========== */
+.toc-card {
+  background: #ffffff;
+  border-radius: 12px;
+  padding: 20px 26px;
+  box-shadow: 0 2px 12px rgba(0,0,0,0.05);
+  margin: 0 0 16px 0;
+}
+.toc-card h3 { font-size: 16px; color: #0f1e33; margin: 0 0 10px 0; }
+.toc-card ol { padding-left: 22px; font-size: 14.5px; color: #1f2d3d; line-height: 2.0; }
+.toc-card ol li a { color: #2563eb; text-decoration: none; }
+.toc-card ol li a:hover { text-decoration: underline; }
+
+/* ========== 尾页 ========== */
+.end_page {
+  margin-top: 24px;
+  padding: 52px 24px;
+  text-align: center;
+  background: linear-gradient(135deg, #c9d6f3 0%, #e8f0fe 100%);
+  border-radius: 16px;
+}
+.end_page h1 { font-size: 26px; color: #0f1e33; margin: 0 0 14px 0; font-weight: 800; }
+.end_page p { font-size: 14.5px; color: #5b6b80; margin: 0; line-height: 1.8; }
+
+/* ========== 响应式 ========== */
+@media screen and (max-width: 620px) {
+  body { padding: 16px !important; }
+  h1.heading { font-size: 21px !important; }
+  h2.heading { font-size: 17px !important; }
+  .stat-grid { flex-direction: column; }
+}
+
+/* ========== 打印优化 ========== */
+@media print {
+  body {
+    padding: 0 !important;
+    margin: 0 !important;
+    background: #f4f7fb;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+  body::before { display: none; }
+  .title, .end_page { border-radius: 0; box-shadow: none; }
+  .doc-section, .stat, .table-wrap, .toc-card, .dev-req { box-shadow: none; border: 1px solid #dbe4ef; }
+  section { break-inside: auto !important; }
+}
+</style>
+</head>
+<body class="mode-doc" data-palette="ink-blue">
+
+  <!-- ===== 封面 ===== -->
+  <section class="title">
+    <h1>全网设备纳管与数智机房联动实现方案</h1>
+    <div class="accent-line"></div>
+    <p>NetOpsPlatform · 统一纳管交换机 / 服务器 / 防火墙 · 采集端口 / 基础信息 / CPU / 内存 / 温度 · 数智机房 3D 直观呈现</p>
+    <p>文档性质：架构与机制设计（不含代码实现）　|　基线版本 v1.6.3　|　编制日期 2026-11-04</p>
+  </section>
+
+  <!-- ===== 目录 ===== -->
+  <div class="toc-card">
+    <h3>方案目录</h3>
+    <ol>
+      <li><a href="#c1">方案总览与现状基线（含对既有草案的修正）</a></li>
+      <li><a href="#c2">系统整体架构</a></li>
+      <li><a href="#c3">设备数据接入与信息建模（模块 A）</a></li>
+      <li><a href="#c4">监控指标采集机制（模块 B）</a></li>
+      <li><a href="#c5">数智机房可视化集成（模块 C）</a></li>
+      <li><a href="#c6">扩展采集通道：syslog · NetFlow · SSH（模块 D/E/F）</a></li>
+      <li><a href="#c7">分阶段实施路径</a></li>
+      <li><a href="#c8">风险评估与对策</a></li>
+      <li><a href="#c9">附录 A：设备端开启功能总矩阵 / 附录 B：指标源对照速查</a></li>
+    </ol>
+  </div>
+
+  <!-- ===== 第一章 方案总览 ===== -->
+  <h1 class="heading" id="c1">一、方案总览与现状基线</h1>
+
+  <h2 class="heading">1.1　目标与范围</h2>
+  <div class="doc-section">
+    <p class="paragraph"><strong>目标</strong>：让平台统一纳管当前网络中的全部网络设备（交换机、服务器、防火墙），自动采集端口信息、基础设备信息与实时运行指标（CPU 使用率、内存占用、温度等），并把上述数据直接可视化呈现在数智机房 3D 界面中——设备放进机柜即在 3D 场景出现，点击即见实时指标，越限即变色告警。</p>
+    <ul class="list">
+      <li><strong>范围</strong>：桌面端（Electron）承载采集引擎与全部功能；Web / 移动端（Android）为只读呈现，不承载采集。</li>
+      <li><strong>开发阶段策略</strong>：身边无真实机房设备，全链路先用"模拟器采集器"跑通演示；各模块均标注设备端开启项，供后续接入真设备时逐项对照。</li>
+      <li><strong>边界</strong>：本方案只描述架构与机制设计，不含代码实现与设备 CLI 命令细节。</li>
+    </ul>
+  </div>
+
+  <h2 class="heading">1.2　设计原则</h2>
+  <div class="doc-section">
+    <div class="table-wrap">
+      <div class="table-caption">五项设计原则</div>
+      <table class="table" data-caption="五项设计原则">
+        <colgroup><col style="width:18%"><col style="width:82%"></colgroup>
+        <thead><tr><th>原则</th><th>含义</th></tr></thead>
+        <tbody>
+          <tr><td><strong>复用优先</strong></td><td>采集引擎建立在平台既有设施上：IPC 通道、DAO/迁移、告警链路、凭据加密（safeStorage）、3D 状态管线均复用，不另起炉灶。</td></tr>
+          <tr><td><strong>协议分级</strong></td><td>SNMP 为性能采集主力、ICMP/TCP 为在线兜底、syslog 承担事件、NetFlow 承担流量明细、SSH 承担配置备份——各司其职，按需启用。</td></tr>
+          <tr><td><strong>模拟先行</strong></td><td>模拟采集器与真实采集器实现同一契约，无硬件阶段即可完成 UI、3D、告警全链路开发与验收；接真设备时仅切换采集器。</td></tr>
+          <tr><td><strong>数据分层限量</strong></td><td>原始明细 + 降采样聚合 + 保留期三级设计，杜绝"每 30 秒全量落库永不清理"导致的库体积失控。</td></tr>
+          <tr><td><strong>契约一致</strong></td><td>沿用工程既有约定：IPC 通道 kebab-case 命名、时间戳本地时区 ISO-8601、凭据一律密文落库、状态字段白名单归一。</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <h2 class="heading">1.3　现状基线（经源码逐项核实的可复用资产与真实缺口）</h2>
+
+  <div class="table-wrap">
+    <div class="table-caption">可复用资产（核实位置）</div>
+    <table class="table dense" data-caption="可复用资产">
+      <colgroup><col style="width:26%"><col style="width:42%"><col style="width:32%"></colgroup>
+      <thead><tr><th>资产</th><th>位置（已核验）</th><th>状态</th></tr></thead>
+      <tbody>
+        <tr><td>设备 CRUD / 监控配置表单</td><td class="mono">src/views/devices/DevicesView.vue L340-384</td><td>已有：纳入监控开关、监测方式（ICMP/TCP/SNMP）、监测端口、离线重试、温度预警/严重阈值</td></tr>
+        <tr><td>资产与拓扑数据模型</td><td class="mono">electron/database/db.js（ports L103、ingest_* L262-352）</td><td>devices / cabinets / ports / alerts / ingest_* 齐全；已含 project_id 多项目隔离（11-03 落地）</td></tr>
+        <tr><td>在线轮询引擎</td><td class="mono">src/composables/useDeviceStatus.js L225 起</td><td>已有 ICMP/TCP 轮询（渲染侧驱动）；本方案将其收敛进采集引擎统一调度</td></tr>
+        <tr><td>网络发现原语</td><td class="mono">electron/main.js pingSweep L534 / arpScan L2208</td><td>IPC 已有，可直接复用</td></tr>
+        <tr><td>SNMP 探测 + net-snmp 库</td><td class="mono">device-scanner.js L2649（手写 v1 报文）；main.js L92-94 已 require net-snmp 用于 snmp-get-ports（L830）</td><td>库已在用；手写 v1 探测建议升级为 net-snmp 正式实现</td></tr>
+        <tr><td>告警链路</td><td class="mono">alertDAO（create/findActive/getStats）+ alert store + 桌面通知转发</td><td>基本齐全；桌面通知载荷契约错配待修（已列入前置项 P0）</td></tr>
+        <tr><td>凭据加密基线</td><td class="mono">utils/credentialCrypto.js + 主进程 safeStorage</td><td>已有（F-007 收敛点），SNMP/SSH 凭据直接复用</td></tr>
+        <tr><td>3D 机房引擎</td><td class="mono">datacenter-3d/src/racks.js（rack.devices 渲染、applyIngestOverlay L1775 状态归一、bindPorts 契约 L18）</td><td>已有；wallLayout 的 bindPorts 契约已声明未接通——本方案直接将其消化为实时数据通道</td></tr>
+        <tr><td>3D 状态聚合通道</td><td class="mono">main.js dc-rack-status（按 device_id 聚合告警级别）</td><td>已有雏形，扩展为指标状态聚合</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="table-wrap">
+    <div class="table-caption">真实缺口（本方案要补）</div>
+    <table class="table dense" data-caption="真实缺口">
+      <colgroup><col style="width:10%"><col style="width:90%"></colgroup>
+      <thead><tr><th>#</th><th>缺口</th></tr></thead>
+      <tbody>
+        <tr><td>①</td><td>SNMP 性能采集引擎与能力探测（读 CPU / 内存 / 温度 / 端口表）——目前完全缺失</td></tr>
+        <tr><td>②</td><td>指标存储：device_metrics / port_stats / 降采样表 + 保留期与清理机制——目前无任何指标表</td></tr>
+        <tr><td>③</td><td>发现 → 识别 → 批量纳管的闭环 UI（现有扫描只得出列表，不能一键入库开采集）</td></tr>
+        <tr><td>④</td><td>资产态（devices）↔ 规划态（dc_racks.devices）桥接：字段、同步机制与 U 位绑定</td></tr>
+        <tr><td>⑤</td><td>3D 场景实时数据：点击设备面板、机柜状态色随指标刷新、告警脉冲联动</td></tr>
+        <tr><td>⑥</td><td>事件通道（syslog）与流量明细通道（NetFlow/sFlow）——防火墙/交换机的日志与流分析</td></tr>
+        <tr><td>⑦</td><td>告警链路契约修复（桌面通知载荷错配，前置项）与时间戳规范固化</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h2 class="heading">1.4　对本项目既有草案（2026-11-04 第 2 版 .md）的关键修正</h2>
+  <div class="doc-section">
+    <p class="paragraph">既有草案整体方向正确，但存在以下经核证需要修正的问题，本方案已全部吸收：</p>
+    <div class="table-wrap">
+      <div class="table-caption">修正对照</div>
+      <table class="table dense" data-caption="修正对照">
+        <colgroup><col style="width:20%"><col style="width:36%"><col style="width:44%"></colgroup>
+        <thead><tr><th>项</th><th>草案原表述</th><th>本方案修正</th></tr></thead>
+        <tbody>
+          <tr><td>net-snmp 使用状态</td><td>"已安装但业务代码还没用"</td><td>已在主进程 snmp-get-ports 使用中；采集引擎沿用同一依赖与加载模式</td></tr>
+          <tr><td>在线探测引擎</td><td>"目前没有任何采集进程"</td><td>ICMP/TCP 在线轮询引擎已存在，本方案将其收编为采集引擎的一种探针，统一失败计数</td></tr>
+          <tr><td><strong>CPU/内存 OID 通用性（关键）</strong></td><td>HOST-RESOURCES-MIB（25.x）"华为/H3C/思科/锐捷通用"</td><td>该 MIB 仅服务器侧支持；交换机/防火墙必须走厂商私有 OID——改为<strong>双轨制映射 + 能力探测</strong>（见 3.3 / 附录 B）</td></tr>
+          <tr><td>端口状态 OID</td><td>ifTable .7 判端口 up/down</td><td>.7 是<strong>管理状态</strong>（ifAdminStatus）；链路通断应读 .8（<strong>ifOperStatus</strong>），两者须区分</td></tr>
+          <tr><td>温度换算</td><td>"千分之一 ℃"固定倍率</td><td>ENTITY-SENSOR 按 entPhySensorScale（10 的幂指数）换算，倍率随传感器而异，不能写死</td></tr>
+          <tr><td>port_stats 容量</td><td>无保留策略（30s 全量落库）</td><td>新增"原始 / 5 分钟 / 1 小时"三层保留与降采样设计（见 3.4），否则年增量超 12 亿行</td></tr>
+          <tr><td>时间戳</td><td>ts DEFAULT CURRENT_TIMESTAMP（UTC 语义）</td><td>采集端生成本地时区 ISO-8601（工程已因 UTC 语义踩过 8 小时偏移，不重蹈）</td></tr>
+          <tr><td>SNMP 凭据</td><td>snmp_profiles 表明文 community</td><td>全部凭据字段经既有 encryptSecret/safeStorage 加密后落库</td></tr>
+          <tr><td>IPC 命名</td><td>冒号式（net:scan 等）</td><td>沿用工程 kebab-case 约定（net-scan 等）</td></tr>
+          <tr><td>Dashboard 随机数项</td><td>"去掉随机数（stores/index.js:370）"</td><td>simulateStatus 实为无调用死代码（L414），处置方式是删除死代码，而非改面板</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- ===== 第二章 系统整体架构 ===== -->
+  <h1 class="heading" id="c2">二、系统整体架构</h1>
+
+  <h2 class="heading">2.1　分层架构总图</h2>
+  <pre class="code">┌───────────────────────────────────────────────────────────────────┐
+│                       前端渲染层（Vue 3）                           │
+│  设备管理页            3D 数智机房            告警 / 报表 / 日志     │
+│  （发现·纳管·          （机柜·设备·           （复用现有            │
+│   实时监控面板）         实时状态·点击面板）     面板体系）           │
+└──────────┬──────────────────────┬─────────────────────┬────────────┘
+           │ invoke（kebab-case）│                     │ 事件推送（send）
+┌──────────▼──────────────────────▼─────────────────────▼────────────┐
+│                  Electron 主进程 —— 采集引擎子系统                    │
+│                                                                     │
+│  ┌──────────────┐   ┌──────────────────────────────────────────┐  │
+│  │ 设备接入网关   │   │  采集调度器 scheduler                      │  │
+│  │ 发现/识别/纳管 │──▶│  周期轮询 · 并发上限 · 指数退避 · 失败计数 │  │
+│  └──────────────┘   └────┬─────────┬─────────┬─────────┬────────┘  │
+│                          ▼         ▼         ▼         ▼          │
+│                    ┌─────────┐┌─────────┐┌─────────┐┌─────────┐  │
+│                    │ SNMP    ││ ICMP/TCP││ SSH     ││ 模拟器  │  │
+│                    │ 性能采集 ││ 在线探测 ││ 命令兜底││ Mock    │  │
+│                    └────┬────┘└────┬────┘└─────────┘└─────────┘  │
+│    ┌───────────────────▼───────────▼─────────────────────────┐   │
+│    │ 阈值评估 evaluator ─▶ alerts │ 数据保留 retention（降采样）│   │
+│    └──────────────────────────────────────────────────────────┘   │
+│    扩展通道（模块 D/E/F）：syslog 接收器（UDP 514）· NetFlow 收集器  │
+│    3D 桥接服务：资产同步 + 状态 / 告警注入（bindPorts 契约）         │
+└─────────────────────────────┬───────────────────────────────────────┘
+                              ▼
+     SQLite：devices · ports · device_metrics · port_stats ·
+             metric_rollups · alerts · syslog_events · flow_summary</pre>
+
+  <h2 class="heading">2.2　采集引擎子系统（主进程内新增的核心组件）</h2>
+  <div class="doc-section">
+    <div class="table-wrap">
+      <div class="table-caption">采集引擎组件职责</div>
+      <table class="table" data-caption="采集引擎组件职责">
+        <colgroup><col style="width:20%"><col style="width:52%"><col style="width:28%"></colgroup>
+        <thead><tr><th>组件</th><th>职责</th><th>与现有设施的关系</th></tr></thead>
+        <tbody>
+          <tr><td><strong>scheduler 调度器</strong></td><td>按设备配置的周期遍历待采集设备，分发到对应采集器，控制并发、退避与失败计数</td><td>接管 useDeviceStatus 现有的轮询职责（收编而非并存）</td></tr>
+          <tr><td><strong>collector 采集器簇</strong></td><td>snmpCollector（性能）、icmp/tcpProbe（在线）、sshCollector（命令兜底）、mockCollector（演示），全部实现统一样本契约</td><td>net-snmp 库沿用 main.js 既有加载模式；ping 复用既有 pingDevice 限幅实现</td></tr>
+          <tr><td><strong>evaluator 评估器</strong></td><td>样本对比阈值 → 写 alerts；连续确认防抖、告警去重、自动恢复</td><td>落库走 alertDAO；通知走 alert store 既有链路（前置修复后）</td></tr>
+          <tr><td><strong>retention 保留器</strong></td><td>降采样聚合（30s → 5m → 1h）与过期清理任务</td><td>新增；借鉴 stats.js 已落地的写库节流经验</td></tr>
+          <tr><td><strong>3D 桥接服务</strong></td><td>资产态 → rack.devices 单向同步；向 3D 工具注入实时状态与告警事件</td><td>接通 wallLayout 已声明的 bindPorts 契约（现状为空壳）</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="paragraph"><strong>统一样本契约</strong>（采集器输出、存储与展示三方对齐）：每设备每周期产出一条样本，含 <span class="mono">deviceId、ts、online、cpuPct、memPct、memUsed、memTotal、tempC</span> 与端口数组 <span class="mono">ifIndex / ifName / operStatus / speedBps / inOctets / outOctets / inRateBps / outRateBps</span>。模拟器与真实采集器产出同构数据，UI 与 3D 层不感知数据来源。</p>
+  </div>
+
+  <h2 class="heading">2.3　数据流与模块边界</h2>
+  <div class="doc-section">
+    <p class="paragraph">单向管道：<strong>发现 → 纳管 → 配置 → 调度采集 → 存储 → 评估出告警 → 呈现（页面 / 3D / 通知）</strong>。边界约定：</p>
+    <ul class="list">
+      <li><strong>主进程独占</strong>：网络操作（SNMP/ping/SSH/syslog/NetFlow 监听）、SQLite 写入、调度与保留——渲染进程永不直接触网触库。</li>
+      <li><strong>渲染层独占</strong>：面板与图表渲染、用户交互、3D 场景展示；实时数据经"推（事件节流推送）+ 拉（面板打开时按需查询）"获取。</li>
+      <li><strong>3D 工具边界</strong>：3D 模块整体运行在隔离环境（Shadow DOM），实时指标面板放在宿主 Vue 层渲染，3D 只负责场景内呈现与选中事件上抛——沿用既有宿主/工具分工。</li>
+      <li><strong>Web / Android 端</strong>：无主进程，走既有只读降级（不启动采集，仅呈现同步过来的快照数据），UI 上明示"采集引擎仅在桌面端运行"。</li>
+    </ul>
+  </div>
+
+  <h2 class="heading">2.4　IPC 通道规划（沿用 kebab-case 约定）</h2>
+  <div class="table-wrap">
+    <div class="table-caption">新增 IPC 通道清单</div>
+    <table class="table dense" data-caption="新增 IPC 通道清单">
+      <colgroup><col style="width:24%"><col style="width:14%"><col style="width:62%"></colgroup>
+      <thead><tr><th>通道</th><th>方向</th><th>作用</th></tr></thead>
+      <tbody>
+        <tr><td class="mono">net-scan</td><td>invoke</td><td>网段发现（复用 pingSweep / arpScan），返回活跃 IP 列表</td></tr>
+        <tr><td class="mono">net-identify</td><td>invoke</td><td>对 IP 批量做 SNMP 识别（sysDescr / sysObjectID → 厂商型号），返回识别结果</td></tr>
+        <tr><td class="mono">device-batch-enroll</td><td>invoke</td><td>勾选结果批量入库（注入 project_id、凭据加密、默认监控配置）</td></tr>
+        <tr><td class="mono">metrics-latest</td><td>invoke</td><td>单设备最新一条指标样本（实时面板）</td></tr>
+        <tr><td class="mono">metrics-history</td><td>invoke</td><td>单设备指标曲线（按时间窗自动选 5m / 1h 聚合表）</td></tr>
+        <tr><td class="mono">metrics-ports</td><td>invoke</td><td>单设备端口实时状态与速率列表</td></tr>
+        <tr><td class="mono">oid-probe</td><td>invoke</td><td>OID 试读诊断（能力探测 / 手动排查，UI 直显读值成功与否）</td></tr>
+        <tr><td class="mono">collector-start / collector-stop / collector-status</td><td>invoke</td><td>采集引擎启停与运行状态（最近周期、设备成功率）</td></tr>
+        <tr><td class="mono">dc-sync-devices</td><td>invoke</td><td>资产态 → dc_racks.devices 单向同步（见 5.1）</td></tr>
+        <tr><td class="mono">metrics-updated（事件）</td><td>send</td><td>主进程 → 渲染层，节流广播最新样本（面板/3D 刷新依据）</td></tr>
+        <tr><td class="mono">device-status-changed（事件）</td><td>send</td><td>上下线/级别变化事件（3D 状态条、列表即时刷新）</td></tr>
+        <tr><td class="mono">dc-alert（既有事件）</td><td>send</td><td>告警增改广播，扩展为 3D 桥接的告警脉冲来源（见 5.2）</td></tr>
+      </tbody>
+    </table>
+  </div>
+<!-- ===== 第三章 设备数据接入与信息建模 ===== -->
+  <h1 class="heading" id="c3">三、设备数据接入与信息建模（模块 A：发现与纳管）</h1>
+
+  <h2 class="heading">3.1　接入通道设计</h2>
+  <div class="doc-section">
+    <div class="table-wrap">
+      <div class="table-caption">三条接入通道</div>
+      <table class="table" data-caption="三条接入通道">
+        <colgroup><col style="width:18%"><col style="width:52%"><col style="width:30%"></colgroup>
+        <thead><tr><th>通道</th><th>机制</th><th>复用 / 新增</th></tr></thead>
+        <tbody>
+          <tr><td><strong>自动发现</strong></td><td>① 网段扫描：ping sweep + ARP 表读取找活跃 IP（输入 CIDR，可多网段）→ ② SNMP 识别：依次试读 sysDescr / sysObjectID，按私有企业号（PEN）+ 特征库推断厂商型号 → ③ 批量纳管：扫描结果列表勾选 → 入库并自动挂接默认监控配置</td><td>扫描复用 pingSweep / arpScan；识别由手写 v1 报文升级为 net-snmp 实现；纳管 UI 新增</td></tr>
+          <tr><td><strong>手动录入 / 批量导入</strong></td><td>表单新增 + Excel / JSON 导入（现有通道）</td><td>复用；既有导入校验（IPv4 / 协议白名单 / 凭据加密）继续生效</td></tr>
+          <tr><td><strong>凭据与连接管理</strong></td><td>SNMP 团体名（或 v3 参数）与 SSH 账号统一按设备维度加密存储；提供"共享凭据组"减少逐台配置；纳管向导中可先填一组公共团体名，入库后按设备覆盖</td><td>复用 encryptSecret / safeStorage 既有加密基线</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="paragraph"><strong>识别库（sysObjectID 私有企业号 → 厂商）</strong>内置常见映射：Cisco（PEN 9）、华为（2011）、H3C（25506）、Juniper（2636）、锐捷（4881）、中兴（3902，待实机核实）、天融信（PEN 待核实）、Linux 服务器（UCD 2021 特征）。未知 PEN 一律归为"其他设备"，不强行猜测——识别精度依赖特征库，允许在设备详情手动修正。</p>
+  </div>
+
+  <div class="dev-req">
+    <div class="dev-req-title">🟦 模块 A 设备端开启项（发现与纳管阶段）</div>
+    <table class="table dense" data-caption="模块A设备端开启项">
+      <colgroup><col style="width:16%"><col style="width:44%"><col style="width:40%"></colgroup>
+      <thead><tr><th>设备类型</th><th>须开启的功能</th><th>用途</th></tr></thead>
+      <tbody>
+        <tr><td>全部设备</td><td><strong>ICMP 响应</strong>（允许被 ping）；<strong>管理 IP 与平台网络可达</strong></td><td>网段扫描的活跃探测前提；跨网段需保证路由可达</td></tr>
+        <tr><td>交换机</td><td><strong>SNMP 只读代理</strong>（v2c 或 v3，UDP 161）；团体名建议非默认值</td><td>读 sysDescr / sysObjectID 识别厂商型号；后续性能采集主力</td></tr>
+        <tr><td>防火墙</td><td>SNMP 只读代理 + <strong>管理口安全策略显式放行</strong>（网管平台 IP → 设备管理口，UDP 161）</td><td>防火墙默认拒绝网管流量，这是接入阶段最常被遗漏的一步</td></tr>
+        <tr><td>服务器</td><td><strong>SNMP 服务</strong>（Windows：SNMP 服务功能项；Linux：snmpd）</td><td>同上；识别 + 后续 CPU / 内存 / 温度采集</td></tr>
+        <tr><td>交换机（可选）</td><td><strong>LLDP / CDP 邻居发现</strong></td><td>辅助推演物理拓扑连线（后续增强，非本期必需）</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h2 class="heading">3.2　信息建模（数据域划分）</h2>
+  <div class="doc-section">
+    <p class="paragraph">按"资产 / 指标 / 事件 / 流量 / 告警"五个数据域建模，新建与扩展关系如下（仅描述字段语义，不含建表代码）：</p>
+    <div class="table-wrap">
+      <div class="table-caption">数据域与字段语义</div>
+      <table class="table dense" data-caption="数据域与字段语义">
+        <colgroup><col style="width:20%"><col style="width:34%"><col style="width:46%"></colgroup>
+        <thead><tr><th>数据域</th><th>表（新增/扩展）</th><th>关键字段语义</th></tr></thead>
+        <tbody>
+          <tr><td rowspan="2"><strong>资产域</strong></td><td>devices（扩展）</td><td>新增 <span class="mono">dc_rack_id / dc_u_start / dc_u_size</span>（3D 机柜位置绑定）；monitor_config（已有 JSON）扩展：snmpVersion（v2c/v3）、snmpCommunityEnc（<strong>密文</strong>）、snmpPort（默认 161）、v3 参数（用户名/认证/加密，均密文）、cpuWarning / cpuCritical / memWarning 新阈值、pollInterval（10-300s）、portCollectEnabled（是否采集全端口）</td></tr>
+          <tr><td>ports / port_connections（既有）</td><td>端口台账与连线，保持不动</td></tr>
+          <tr><td rowspan="2"><strong>指标域</strong></td><td>device_metrics（新增）</td><td>device_id、ts（<strong>本地时区 ISO-8601，采集端生成</strong>）、cpu_pct、mem_pct、mem_used、mem_total、temp_c、status（online/offline/warning/critical）；索引（device_id, ts）</td></tr>
+          <tr><td>port_stats（新增）</td><td>device_id、ts、if_index、if_name、oper_status、speed_bps、in/out_octets、in/out_rate_bps（差分速率）；索引（device_id, if_name, ts）</td></tr>
+          <tr><td><strong>聚合域</strong></td><td>metric_rollups（新增）</td><td>按 5 分钟 / 1 小时桶存 min / max / avg，曲线图数据源（替代全量原始扫描）</td></tr>
+          <tr><td><strong>事件域</strong></td><td>syslog_events（P7 新增）</td><td>接收时间、源 IP、归一 device_id、facility、severity、正文（见 6.1）</td></tr>
+          <tr><td><strong>流量域</strong></td><td>flow_summary（P7 新增）</td><td>时间桶 + 五元组聚合（字节数 / 包数），供 TopN 分析，不留秒级明细（见 6.2）</td></tr>
+          <tr><td><strong>告警域</strong></td><td>alerts（沿用）</td><td>补充语义：metric_type（cpu/mem/temp/port/offline）作为活跃告警唯一键成分，支持去重与自动恢复</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="paragraph"><strong>建模范式（沿用工程既有约定）</strong>：主键 UUID 字符串；外键级联删除在 foreign_keys=ON 下已生效；一切凭据字段密文；时间戳一律"采集端本地时区 ISO-8601"而非数据库默认值——规避工程已踩过的 UTC 8 小时偏移缺陷。</p>
+  </div>
+
+  <h2 class="heading">3.3　指标元数据与 OID 映射建模（双轨制 + 能力探测）</h2>
+  <div class="doc-section">
+    <p class="paragraph"><strong>双轨制</strong>是对既有草案最重要的一项修正：</p>
+    <ul class="list">
+      <li><strong>服务器轨（标准 MIB）</strong>：HOST-RESOURCES-MIB —— CPU 用 hrProcessorLoad（25.3.3.1.2），内存用 hrStorageTable（25.2.3.1.x，<strong>按 hrStorageType 过滤出 RAM 行</strong>而非假定 index=1），温度可再用 lmSensors 或 IPMI 通道（可选）。</li>
+      <li><strong>网络设备轨（厂商私有 OID）</strong>：交换机 / 防火墙普遍<strong>不实现</strong> HOST-RESOURCES-MIB，CPU / 内存必须走厂商私有 OID（思科 CISCO-PROCESS-MIB、华为 / H3C ENTITY-EXTENT 系列等，全集见附录 B）；端口表 / 系统信息两类用标准 MIB-II（全网通用）。</li>
+    </ul>
+    <div class="table-wrap">
+      <div class="table-caption">能力探测流程（首采自适应）</div>
+      <table class="table" data-caption="能力探测流程">
+        <colgroup><col style="width:12%"><col style="width:88%"></colgroup>
+        <thead><tr><th>步骤</th><th>动作</th></tr></thead>
+        <tbody>
+          <tr><td>1</td><td>读 sysObjectID → 匹配内置"厂商档案"（该厂商的 CPU / 内存 / 温度 OID 候选序列与优先级）</td></tr>
+          <tr><td>2</td><td>按档案逐项<strong>试读</strong>：先标准 MIB，后厂商私有（每项带超时与失败标记，不阻塞其他项）</td></tr>
+          <tr><td>3</td><td>每个指标取首个成功项，<strong>固化为该设备的映射</strong>（存入资产域 snmp 映射配置），后续周期直接使用</td></tr>
+          <tr><td>4</td><td>全部候选失败的指标标记 <span class="mono">unsupported</span>，UI 显示"该设备此指标不可采"，并提供<strong>手动填 OID</strong>入口与 <span class="mono">oid-probe</span> 试读诊断</td></tr>
+          <tr><td>5</td><td>温度换算按 entPhySensorScale（10^scale 动态倍率，不能写死"千分之一℃"）；流量计数器按 64 位处理并检测 sysUpTime 回绕/重启清零</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="paragraph">这套机制把"厂商 OID 差异"这一最大不确定因素从<strong>硬编码假设</strong>转为<strong>可探测、可覆盖、可诊断</strong>的配置数据——真机接入时即便某厂商 OID 与预期不符，也只需在设备详情修正映射，程序零改动。</p>
+  </div>
+
+  <h2 class="heading">3.4　数据保留与降采样策略（防库体积失控）</h2>
+  <div class="doc-section">
+    <p class="paragraph">按 50 台设备 × 24 端口测算：port_stats 30s 粒度约 345 万行/天、年超 12 亿行——不可持续。分层设计如下：</p>
+    <div class="table-wrap">
+      <div class="table-caption">保留分层</div>
+      <table class="table dense" data-caption="保留分层">
+        <colgroup><col style="width:24%"><col style="width:14%"><col style="width:16%"><col style="width:46%"></colgroup>
+        <thead><tr><th>层</th><th>粒度</th><th>保留期</th><th>用途</th></tr></thead>
+        <tbody>
+          <tr><td>device_metrics 原始</td><td>30-60s</td><td>7 天</td><td>实时面板、短期诊断</td></tr>
+          <tr><td>port_stats 原始</td><td>60s 起</td><td>48 小时</td><td>端口速率表；可选按设备关闭全端口采集（仅采关键端口）进一步减量</td></tr>
+          <tr><td>5 分钟聚合</td><td>5m</td><td>90 天</td><td>24 小时曲线</td></tr>
+          <tr><td>1 小时聚合</td><td>1h</td><td>365 天</td><td>7 天 / 30 天趋势与报表</td></tr>
+          <tr><td>syslog_events</td><td>事件</td><td>90 天</td><td>事件检索</td></tr>
+          <tr><td>flow_summary</td><td>5m 桶</td><td>30 天</td><td>流量 TopN 分析</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="paragraph">执行机制：retention 组件每日低峰（凌晨）执行"滚动聚合 + 过期删除"；写库内置节流（沿用 stats.js 已验证的模式）；设库体积/行数上限护栏，逼近阈值时告警提示扩保留策略收紧。</p>
+  </div>
+
+  <!-- ===== 第四章 监控指标采集机制 ===== -->
+  <h1 class="heading" id="c4">四、监控指标采集机制（模块 B：性能采集）</h1>
+
+  <h2 class="heading">4.1　采集协议矩阵与职责分工</h2>
+  <div class="table-wrap">
+    <div class="table-caption">协议矩阵</div>
+    <table class="table" data-caption="协议矩阵">
+      <colgroup><col style="width:16%"><col style="width:34%"><col style="width:16%"><col style="width:34%"></colgroup>
+      <thead><tr><th>协议</th><th>承担职责</th><th>默认周期</th><th>设备端要求（详见各模块开启项）</th></tr></thead>
+      <tbody>
+        <tr><td><strong>ICMP</strong></td><td>在线探测兜底（所有纳管设备）</td><td>30-60s</td><td>允许 ping</td></tr>
+        <tr><td><strong>TCP</strong></td><td>关键业务端口探测（watchPort）</td><td>30s</td><td>业务端口监听中</td></tr>
+        <tr><td><strong>SNMP 只读</strong></td><td><strong>性能主力</strong>：CPU / 内存 / 温度 / 端口表 / 系统信息 / 流量计数</td><td>30-60s 可配</td><td>SNMP 只读代理（v2c/v3）</td></tr>
+        <tr><td><strong>SSH</strong></td><td>配置备份；私有 MIB 不可读时的命令兜底（读温度等）</td><td>按需 / 日任务</td><td>SSH 账号（只读权限即可）</td></tr>
+        <tr><td><strong>syslog</strong></td><td>事件流（配置变更 / 攻击告警 / 系统日志）</td><td>事件驱动</td><td>设备侧 syslog 外发指向平台（模块 D）</td></tr>
+        <tr><td><strong>NetFlow / sFlow</strong></td><td>会话级流量明细与 TopN（可选增强）</td><td>5m 聚合分析</td><td>设备侧流导出功能（模块 E）</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <aside class="callout">
+    <p><strong>职责边界</strong>：端口流量<strong>趋势</strong>由 SNMP ifTable 计数器差分即可覆盖，无需 NetFlow；NetFlow/sFlow 只为会话级明细（TopN 主机 / 会话 / 异常外联）启用——避免"为上而上"推高设备负载。不支持 SNMP 的设备自动降级为 ICMP/TCP 在线监控，性能指标在 UI 上明示"不可采"。</p>
+  </aside>
+
+  <h2 class="heading">4.2　调度与容错机制</h2>
+  <div class="doc-section">
+    <div class="table-wrap">
+      <div class="table-caption">调度器机制设计</div>
+      <table class="table" data-caption="调度器机制设计">
+        <colgroup><col style="width:22%"><col style="width:78%"></colgroup>
+        <thead><tr><th>机制</th><th>设计</th></tr></thead>
+        <tbody>
+          <tr><td>周期调度</td><td>默认 30s，per-device 可配（10-300s）；设备变更（新增/启停监控/调周期）即时生效，无需重启引擎</td></tr>
+          <tr><td>并发控制</td><td>SNMP 并发上限（建议 ≤8 路）防网络风暴与老交换机过载；探测类（ICMP/TCP）独立并发池</td></tr>
+          <tr><td>指数退避</td><td>连续失败后采集间隔 30s → 60s → 120s 封顶，恢复成功后回到正常周期</td></tr>
+          <tr><td>失败计数与离线判定</td><td>按表单"离线重试"次数（offlineRetries 已有字段）计满 → 设备标 offline + 写"设备离线"告警；恢复 → 状态回 online + 自动解除离线告警</td></tr>
+          <tr><td>会话治理</td><td>UDP 会话复用、超时与关闭配对（工程曾有 SNMP 会话泄漏先例，作为设计红线）；SSH 长连接池与断线重连</td></tr>
+          <tr><td>模拟器</td><td>mockCollector 与真实采集器同契约：按设备型号生成有界随机游走数据（CPU 20-90% 波动），支持手动注入越限与离线场景供验收</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <h2 class="heading">4.3　指标计算与阈值评估（evaluator）</h2>
+  <div class="doc-section">
+    <div class="table-wrap">
+      <div class="table-caption">阈值与告警规则</div>
+      <table class="table dense" data-caption="阈值与告警规则">
+        <colgroup><col style="width:26%"><col style="width:14%"><col style="width:16%"><col style="width:44%"></colgroup>
+        <thead><tr><th>指标</th><th>默认阈值</th><th>级别</th><th>表单字段</th></tr></thead>
+        <tbody>
+          <tr><td>CPU 占用</td><td>&gt; 85% / &gt; 95%</td><td>warning / critical</td><td>cpuWarning / cpuCritical（新增）</td></tr>
+          <tr><td>内存占用</td><td>&gt; 90%</td><td>warning</td><td>memWarning（新增）</td></tr>
+          <tr><td>温度</td><td>表单值</td><td>warning / critical</td><td><strong>tempWarning / tempCritical（已有）</strong></td></tr>
+          <tr><td>端口链路 down</td><td>状态变化</td><td>warning</td><td>关键端口可静默（后续增强）</td></tr>
+          <tr><td>连续采集失败</td><td>表单值次</td><td>warning（离线）</td><td><strong>offlineRetries（已有）</strong></td></tr>
+        </tbody>
+      </table>
+    </div>
+    <ul class="list">
+      <li><strong>防抖确认</strong>：连续 2 个周期超阈值才触发告警，滤除瞬时毛刺；恢复同样需连续 2 周期回落。</li>
+      <li><strong>告警去重</strong>：活跃告警以 (device_id + metric_type) 唯一——同设备同指标不重复堆积，仅在级别升级时更新。</li>
+      <li><strong>自动恢复</strong>：指标回落自动解除对应活跃告警，无需人工清理。</li>
+      <li><strong>流量速率</strong>：差分计算 (octets₂-octets₁)/(t₂-t₁)，处理计数器回绕与 sysUpTime 重置（重启检测，避免负值误报）。</li>
+      <li><strong>通知链路</strong>：告警经 alerts 表 → alert store 既有邮件/企微/钉钉与桌面通知——桌面通知载荷错配已列为 P0 前置修复。</li>
+    </ul>
+  </div>
+
+  <div class="dev-req">
+    <div class="dev-req-title">🟦 模块 B 设备端开启项（性能采集阶段）</div>
+    <table class="table dense" data-caption="模块B设备端开启项">
+      <colgroup><col style="width:16%"><col style="width:52%"><col style="width:32%"></colgroup>
+      <thead><tr><th>设备类型</th><th>须开启的功能</th><th>说明</th></tr></thead>
+      <tbody>
+        <tr><td>交换机</td><td><strong>SNMP 只读团体名</strong>（v2c 或 v3）；华为 / H3C 需在系统视图<strong>显式允许 v2c 版本</strong>（ defaults 可能仅 v3）；建议 ACL 将来源限定为平台 IP</td><td>读 CPU / 内存 / 温度 / 端口表的唯一通道</td></tr>
+        <tr><td>防火墙</td><td>SNMP 只读 + <strong>安全策略放行网管网段 → 设备管理口 161/UDP</strong>；CPU / 内存指标开启 SNMP 暴露</td><td>同上；放行策略漏配是性能采集"整台设备超时"的头号原因</td></tr>
+        <tr><td>Windows 服务器</td><td>启用 SNMP 服务功能项；配置只读团体名与"接收来自这些主机"限定平台 IP</td><td>CPU / 内存走 HOST-RESOURCES-MIB（标准轨）</td></tr>
+        <tr><td>Linux 服务器</td><td>安装并启用 snmpd；配置只读团体（rocommunity）并限定来源 IP；温度可选 lm-sensors 暴露</td><td>同上</td></tr>
+        <tr><td>全部（安全强化）</td><td>团体名<strong>只读（ro）权限、禁用 rw</strong>且不用默认 public；跨网段 / 高安全环境启用 <strong>SNMP v3</strong>（用户名 + 认证 + 加密），平台侧 v3 参数按设备配置</td><td>明文 v2c 仅限可信内网使用</td></tr>
+        <tr><td>不支持 SNMP 的设备</td><td>仅保证 ICMP / TCP 可达</td><td>自动降级为在线监控，性能指标留空并明示</td></tr>
+      </tbody>
+    </table>
+  </div>
+<!-- ===== 第五章 数智机房可视化集成 ===== -->
+  <h1 class="heading" id="c5">五、数智机房可视化集成（模块 C：3D 呈现）</h1>
+
+  <h2 class="heading">5.1　资产态 ↔ 规划态桥接</h2>
+  <div class="doc-section">
+    <p class="paragraph">现状：设备管理用 devices 表（资产态），3D 机房用 dc_racks.devices（规划态），两套数据互不相干。改造为<strong>资产态单向驱动</strong>：</p>
+    <div class="table-wrap">
+      <div class="table-caption">桥接机制</div>
+      <table class="table" data-caption="桥接机制">
+        <colgroup><col style="width:14%"><col style="width:86%"></colgroup>
+        <thead><tr><th>步骤</th><th>设计</th></tr></thead>
+        <tbody>
+          <tr><td>字段绑定</td><td>devices 表扩展 dc_rack_id / dc_u_start / dc_u_size；设备管理"机柜编号"由自由文本改为读 dc_racks 的下拉 + U 位起 / U 数输入</td></tr>
+          <tr><td>单向同步</td><td><span class="mono">dc-sync-devices</span> 把当前项目下绑定机柜的设备按 U 位生成 rack.devices 结构写入 3D 机柜数据；方向永远"资产 → 3D"，3D 侧不反向改资产（规划态的房间 / 机柜布局仍归 3D 规划页管理）</td></tr>
+          <tr><td>触发时机</td><td>设备保存 / 删除 / 解绑机柜时增量同步；3D 页面加载时全量校准一次</td></tr>
+          <tr><td>冲突规则</td><td>同 U 位重叠给提示但不阻塞（允许暂存规划）；删除设备自动释放 U 位与 port 引用</td></tr>
+          <tr><td>多项目一致</td><td>同步范围限定当前 project_id 的设备（沿用 11-03 落地的多项目隔离），机柜 / 房间布局本身跨项目共享，维持现状</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="paragraph"><strong>效果</strong>：在设备管理把"华为 S5700"放进"RK101 机柜 U1"，打开数智机房 RK101 柜内即出现该交换机，颜色随实时状态，点击弹出指标面板。</p>
+  </div>
+
+  <h2 class="heading">5.2　实时数据通道（接通 bindPorts 契约）</h2>
+  <div class="doc-section">
+    <ul class="list">
+      <li><strong>状态查询端口</strong>：主应用实现 3D 工具既有契约 <span class="mono">bindPorts.getRackStatus</span>——按机柜聚合柜内设备最新指标状态（现状该契约已声明未接通，本方案将其转正为唯一实时状态入口），替代目前仅按告警聚合的 dc-rack-status 雏形。</li>
+      <li><strong>告警事件端口</strong>：实现 <span class="mono">bindPorts.onDcAlert</span>——订阅主进程既有 dc-alert 事件（告警增改广播），驱动 3D 红色脉冲与解除动画。</li>
+      <li><strong>点击选中上抛</strong>：3D 内点击设备 → 工具向宿主上抛选中事件 → 宿主 Vue 层渲染"实时指标面板"（CPU / 内存曲线 / 温度 / 端口列表）。面板与图表<strong>放在宿主层而非 3D 内部</strong>（3D 运行在 Shadow DOM 且已有职责边界，图表留在 Vue 生态工具链内）。</li>
+      <li><strong>推拉结合</strong>：面板打开时按 <span class="mono">metrics-latest</span> 拉 + 订阅 <span class="mono">metrics-updated</span> 推（800ms 节流）；历史曲线按需拉 <span class="mono">metrics-history</span>（24h 走 5m 聚合、7d/30d 走 1h 聚合，避免扫原始表）。</li>
+    </ul>
+  </div>
+
+  <h2 class="heading">5.3　状态 → 视觉映射</h2>
+  <div class="table-wrap">
+    <div class="table-caption">指标状态到 3D 视觉的映射</div>
+    <table class="table dense" data-caption="指标状态到3D视觉的映射">
+      <colgroup><col style="width:26%"><col style="width:26%"><col style="width:48%"></colgroup>
+      <thead><tr><th>指标状态</th><th>3D 呈现</th><th>说明</th></tr></thead>
+      <tbody>
+        <tr><td>online（正常）</td><td>常态色（蓝）</td><td rowspan="4">直接对齐 3D 引擎 applyIngestOverlay 既有的 normal / warning / fault 三态白名单（该函数已做状态归一，无需改 3D 侧）；offline 在 3D 无独立态，映射为 fault 并在面板标注"离线"，列表端保留灰显</td></tr>
+        <tr><td>warning（越 warning 阈值）</td><td>告警色（橙）</td></tr>
+        <tr><td>critical（越 critical 阈值）</td><td>严重色（红）+ 告警脉冲（经 onDcAlert）</td></tr>
+        <tr><td>offline（连续失败）</td><td>故障色（红/暗）+ 面板标注"离线"</td></tr>
+        <tr><td>柜级状态</td><td>柜内最严重级</td><td>柜顶状态条颜色 = 柜内全部设备的最严重级别</td></tr>
+        <tr><td>机房级汇总</td><td>概览徽标</td><td>在线率 / 告警数统计卡片，真实数据驱动</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="dev-req">
+    <div class="dev-req-title">🟦 模块 C 设备端开启项（3D 呈现阶段）</div>
+    <p>3D 呈现本身<strong>不需要设备开任何新功能</strong>——数据全部来自模块 B 的采集结果。两件配套事项均为纯平台侧操作：</p>
+    <table class="table dense" data-caption="模块C说明">
+      <colgroup><col style="width:30%"><col style="width:70%"></colgroup>
+      <thead><tr><th>事项</th><th>说明</th></tr></thead>
+      <tbody>
+        <tr><td>机柜位置绑定</td><td>设备管理表单下拉选机柜 + 填 U 位起 / U 数，即完成 3D 摆放，设备端零操作</td></tr>
+        <tr><td>动环联动（温度 / 湿度 / 功率）</td><td>采集引擎起来后，SNMP 采集器顺带可读 UPS / PDU / 温控主机（同一套 net-snmp 通道 + ingest_env 数据域打通）；无真实探头时用模拟器演示，动环面板与 3D 柜色同步刷新</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h2 class="heading">5.4　性能护栏</h2>
+  <div class="doc-section">
+    <ul class="list">
+      <li>面板轮询 800ms 节流（沿用 DataReport 已验证的防抖模式）；曲线切换按需加载。</li>
+      <li>3D 每帧渲染与数据更新解耦：数据变化只置脏状态，渲染循环节流消费。</li>
+      <li>大场景（&gt;50 柜）自动降低非可视机柜的模型精 Lod 级（3D 引擎既有能力范围内调度）。</li>
+      <li>metrics-updated 事件按设备分桶节流推送，避免全量广播打爆渲染层。</li>
+    </ul>
+  </div>
+
+  <!-- ===== 第六章 扩展通道 ===== -->
+  <h1 class="heading" id="c6">六、扩展采集通道：syslog · NetFlow · SSH（模块 D / E / F）</h1>
+
+  <h2 class="heading">6.1　模块 D：syslog 事件通道</h2>
+  <div class="doc-section">
+    <ul class="list">
+      <li><strong>接收机制</strong>：主进程监听 UDP 514（冲突时回退高位端口并在 UI 提示防火墙放行）；解析 RFC3164 / RFC5424 报文（facility / severity / 正文）。</li>
+      <li><strong>设备归一</strong>：按源 IP 匹配已纳管设备 → 落 syslog_events；未纳管来源标记"未知设备"（便于发现漏管的网络节点）。</li>
+      <li><strong>事件 → 告警</strong>：可配置规则（如严重级别 ≥ ERR、或命中关键词如"登录失败 / config"）升级为平台告警，进入统一告警面板。</li>
+      <li><strong>用途</strong>：防火墙攻击/策略命中日志、交换机配置变更、服务器系统事件——补齐 SNMP"只有快照没有事件"的盲区。</li>
+    </ul>
+    <div class="dev-req">
+      <div class="dev-req-title">🟦 模块 D 设备端开启项（事件通道）</div>
+      <table class="table dense" data-caption="模块D设备端开启项">
+        <colgroup><col style="width:18%"><col style="width:46%"><col style="width:36%"></colgroup>
+        <thead><tr><th>设备类型</th><th>须开启的功能</th><th>说明</th></tr></thead>
+        <tbody>
+          <tr><td>防火墙</td><td><strong>syslog 外发</strong>指向平台 IP:514/UDP；级别建议 warning 及以上必开、informational 按需</td><td>攻击告警 / 策略命中 / 会话事件的主要来源</td></tr>
+          <tr><td>交换机</td><td>syslog 外发同上；重点开启配置变更（CLI 操作）记录</td><td>配置审计与变更追溯</td></tr>
+          <tr><td>服务器（可选）</td><td>系统日志转发（rsyslog / Windows 事件转发）</td><td>非必需，按运维需求</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <h2 class="heading">6.2　模块 E：NetFlow / sFlow 流量通道（可选增强）</h2>
+  <div class="doc-section">
+    <ul class="list">
+      <li><strong>定位</strong>：仅服务会话级明细分析（TopN 主机 / 会话 / 端口 / 异常外联）；端口利用率的<strong>趋势</strong>由 SNMP ifTable 差分覆盖，勿重复建设。</li>
+      <li><strong>接收机制</strong>：主进程 NetFlow 收集器（v5 / v9 / IPFIX）与 sFlow 侦听（如 UDP 9995）；秒级明细<strong>不落全量</strong>，按 5 分钟桶聚合成 flow_summary。</li>
+      <li><strong>呈现</strong>：设备详情"流量分析"页 TopN 表 + 时段对比；异常外联可挂告警规则。</li>
+    </ul>
+    <div class="dev-req">
+      <div class="dev-req-title">🟦 模块 E 设备端开启项（流量通道）</div>
+      <table class="table dense" data-caption="模块E设备端开启项">
+        <colgroup><col style="width:18%"><col style="width:48%"><col style="width:34%"></colgroup>
+        <thead><tr><th>设备类型</th><th>须开启的功能</th><th>说明</th></tr></thead>
+        <tbody>
+          <tr><td>交换机</td><td><strong>sFlow 或 NetFlow v9 / IPFIX 导出</strong>，指向平台收集端口；采样率建议 1:100 ~ 1:1000（按线速调整，避免设备 CPU 过载）</td><td>核心 / 汇聚层交换机优先开启，接入层按需</td></tr>
+          <tr><td>防火墙</td><td>NetFlow v9 / IPFIX 导出（会话流向含安全域信息）</td><td>配合 syslog 做攻击溯源</td></tr>
+          <tr><td>服务器</td><td>无需</td><td>流量明细在网关侧采集即可</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <h2 class="heading">6.3　模块 F：SSH 配置备份通道（复用既有能力）</h2>
+  <div class="doc-section">
+    <ul class="list">
+      <li>复用平台既有 SSH 通道（sshConnect / sshExec / SFTP）：周期性抓取 running-config 存档，带版本时间线与<strong>变更对比</strong>（diff 视图）。</li>
+      <li>可作为性能采集的命令兜底：私有 MIB 读不到的温度等指标，配置"命令 + 解析规则"即可入库。</li>
+      <li>设备端仅需开启 <strong>SSH（v2）管理账号，只读权限即可</strong>——不要求 rw。</li>
+    </ul>
+  </div>
+
+  <!-- ===== 第七章 实施路径 ===== -->
+  <h1 class="heading" id="c7">七、分阶段实施路径</h1>
+
+  <div class="table-wrap">
+    <div class="table-caption">前置修复项（P0，建议先于一切新功能）</div>
+    <table class="table dense" data-caption="前置修复项">
+      <colgroup><col style="width:34%"><col style="width:66%"></colgroup>
+      <thead><tr><th>事项</th><th>与本方案的关系</th></tr></thead>
+      <tbody>
+        <tr><td class="mono">桌面通知载荷错配修复<br>（alert.js↔main.js notify-status-change）</td><td>采集引擎的告警通知直接走这条链路，不修则每次告警通知必然失败</td></tr>
+        <tr><td class="mono">wallLayout bindPorts 契约定性</td><td>本方案 5.2 直接将其接通为实时通道——按本方案实施即自动消化</td></tr>
+        <tr><td class="mono">时间戳与写库节流规范固化</td><td>新增指标表沿用同一规范，避免复现 8 小时偏移与写库风暴两类既有缺陷</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="table-wrap">
+    <div class="table-caption">分阶段计划（每阶段独立可验收）</div>
+    <table class="table dense" data-caption="分阶段计划">
+      <colgroup><col style="width:8%"><col style="width:14%"><col style="width:44%"><col style="width:12%"><col style="width:22%"></colgroup>
+      <thead><tr><th>阶段</th><th>定位</th><th>内容</th><th>依赖</th><th>验收标准</th></tr></thead>
+      <tbody>
+        <tr><td><span class="ph ph-p0">P0</span></td><td>前置修复</td><td>上表三项（均为小改动）</td><td>无</td><td>触发一条告警，桌面通知弹出 1 次成功</td></tr>
+        <tr><td><span class="ph ph-core">P1</span></td><td>数据层</td><td>指标三表 + 聚合表 + 保留/降采样任务 + devices 桥接字段；迁移遵循工程幂等惯例</td><td>无</td><td>迁移幂等可重跑；retention 试跑清出过期数据；表结构评审通过</td></tr>
+        <tr><td><span class="ph ph-core">P2</span></td><td>引擎框架</td><td>scheduler + icmp/tcp 探针收编 + mockCollector + evaluator + 基础 retention；collector 启停与状态 IPC</td><td>P1</td><td>模拟数据按周期入库；模拟 CPU&gt;阈值出真实告警并通知；断连 N 次自动离线与恢复</td></tr>
+        <tr><td><span class="ph ph-core">P3</span></td><td>SNMP 真实采集</td><td>snmpCollector（net-snmp）+ 能力探测 + 设备级 OID 映射 + oid-probe 诊断面板</td><td>P2</td><td>本机自装 SNMP 服务后采到 CPU / 内存 / 端口表；指标缺失正确标记"不可采"</td></tr>
+        <tr><td><span class="ph ph-core">P4</span></td><td>发现纳管</td><td>net-scan / net-identify / device-batch-enroll + 扫描结果 UI + 厂商 PEN 识别库</td><td>P3</td><td>输入网段 → 列出设备并识别厂商型号 → 勾选入库 → 自动开始采集</td></tr>
+        <tr><td><span class="ph ph-core">P5</span></td><td>监控 UI</td><td>设备详情实时面板、24h/7d 曲线、端口速率表、监控配置加密字段（SNMP 版本/团体名/端口/阈值）</td><td>P2（P3 后体验完整）</td><td>30s 内见实时值；曲线正常渲染；配置密文落库</td></tr>
+        <tr><td><span class="ph ph-core">P6</span></td><td>3D 联动</td><td>dc-sync-devices + bindPorts 接通 + 点击指标面板 + 状态着色 + 告警脉冲</td><td>P1、P5</td><td>绑机柜 → 3D 出现该设备；点击弹实时指标；模拟越限变红并脉冲；动环面板刷新</td></tr>
+        <tr><td><span class="ph ph-opt">P7</span></td><td>扩展通道（可选）</td><td>syslog 接收与事件面板（D）+ NetFlow TopN（E）+ SSH 配置备份与对比（F）+ 性能趋势报表</td><td>P3（D/E）；P5（F）</td><td>防火墙 syslog 上面板；交换机流量 TopN 可见；配置备份留存与 diff</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="doc-section">
+    <h3 class="heading">依赖关系与并行建议</h3>
+    <ul class="list">
+      <li>主链：P0 → P1 → P2 → P3 → P6 → P7；P4 与 P5 可在 P3 完成后<strong>并行</strong>推进（发现纳管与监控 UI 分属不同文件域，无冲突）。</li>
+      <li>P2 完成即具备"模拟器全链路演示"能力（UI、3D、告警全部有活数据）——这是无硬件阶段<strong>最早的完整可演示节点</strong>。</li>
+      <li>P3 的真机验证建议用"本机当第一台设备"（本机装 SNMP 服务自采自管）+ 一台可得真交换机轮换测试，覆盖标准轨与网络设备轨。</li>
+      <li>每阶段完成后复跑工程单测（test:unit 现为 17/17 基线）+ 阶段验收项，防止回归。</li>
+    </ul>
+  </div>
+
+  <!-- ===== 第八章 风险 ===== -->
+  <h1 class="heading" id="c8">八、风险评估与对策</h1>
+  <div class="table-wrap">
+    <div class="table-caption">风险清单</div>
+    <table class="table" data-caption="风险清单">
+      <colgroup><col style="width:20%"><col style="width:12%"><col style="width:34%"><col style="width:34%"></colgroup>
+      <thead><tr><th>风险</th><th>等级</th><th>影响</th><th>对策</th></tr></thead>
+      <tbody>
+        <tr><td><strong>厂商 OID 差异</strong></td><td><span class="ph ph-p0">高</span></td><td>网络设备 CPU / 内存 / 温度读不到或读错值</td><td>能力探测 + 每设备可覆盖映射 + oid-probe 试读诊断 + SSH 命令兜底；附录 B 中厂商 OID 标注"建议实测"，接入前用诊断面板逐项验证</td></tr>
+        <tr><td><strong>指标数据量失控</strong></td><td><span class="ph ph-p0">高</span></td><td>port_stats 年增量超 12 亿行，SQLite 卡顿</td><td>三层保留 + 降采样 + 端口选择性采集 + 写库节流 + 体积护栏告警（3.4）</td></tr>
+        <tr><td><strong>SNMP 凭据泄露</strong></td><td><span class="ph ph-p1">中</span></td><td>团体名导出 / 备份外发被截</td><td>全链路加密（encryptSecret）；导出沿用掩码 <span class="mono">******</span> 且导入跳过占位值（沿用既有修复）；v3 升级路径</td></tr>
+        <tr><td><strong>设备端配合阻力</strong></td><td><span class="ph ph-p1">中</span></td><td>防火墙策略 / SNMP 版本开关漏配导致"整台超时"</td><td>把各模块"设备端开启项"产品化为平台内置《接入指引》页；诊断面板给出"网络不可达 / SNMP 超时 / 团体名错误"三级定位提示</td></tr>
+        <tr><td><strong>既有缺陷传染</strong></td><td><span class="ph ph-p1">中</span></td><td>时间戳偏移、写库风暴、通知失败在新链路复现</td><td>P0 前置修复 + 建模范式强约束 + 阶段验收含对应回归项</td></tr>
+        <tr><td><strong>明文协议内网暴露</strong></td><td><span class="ph ph-opt">低中</span></td><td>v2c 明文团体名被嗅探</td><td>建议 ACL 限源 + 非默认团体名；跨网段强制 v3；平台侧只读凭据</td></tr>
+        <tr><td><strong>UDP 丢包与误判</strong></td><td><span class="ph ph-opt">低</span></td><td>SNMP / syslog 偶发超时误报离线</td><td>失败计数 + 指数退避 + 连续确认（4.2/4.3）；syslog 缺失不作为离线依据</td></tr>
+        <tr><td><strong>514/9995 入站被拦</strong></td><td><span class="ph ph-opt">低</span></td><td>P6/P7 平台收不到 syslog / NetFlow</td><td>首次启用时检测端口可绑定性，失败自动换高位端口并提示开放防火墙入站规则</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <!-- ===== 第九章 附录 ===== -->
+  <h1 class="heading" id="c9">九、附录</h1>
+
+  <h2 class="heading">附录 A：设备端开启功能总矩阵</h2>
+  <div class="table-wrap">
+    <div class="table-caption">设备类型 × 模块的开启项速查</div>
+    <table class="table dense" data-caption="设备类型×模块的开启项速查">
+      <colgroup><col style="width:14%"><col style="width:16%"><col style="width:20%"><col style="width:16%"><col style="width:18%"><col style="width:16%"></colgroup>
+      <thead><tr><th>设备类型</th><th>A 发现</th><th>B 性能采集</th><th>C 3D 呈现</th><th>D 事件</th><th>E 流量 / F 备份</th></tr></thead>
+      <tbody>
+        <tr><td><strong>交换机</strong></td><td>ICMP；SNMP 只读；可选 LLDP</td><td>SNMP v2c/v3 只读（华为/H3C 显式允许 v2c）+ ACL 限源</td><td rowspan="4">纯平台侧，无需设备功能；依赖 B 的采集结果 + 界面绑机柜</td><td>syslog 外发（warning+ 必开）</td><td>E：sFlow / NetFlow 导出（采样 1:100~1:1000）；F：SSH 只读账号</td></tr>
+        <tr><td><strong>防火墙</strong></td><td>ICMP；SNMP 只读；<strong>管理口放行 161/UDP</strong></td><td>同左（放行策略为整台采集成败关键）</td><td>syslog 外发（攻击/策略日志为重点）</td><td>E：NetFlow v9 / IPFIX；F：SSH 只读账号</td></tr>
+        <tr><td><strong>Windows 服务器</strong></td><td>ICMP；SNMP 服务</td><td>SNMP 服务 + 只读团体名 + 限定来源 IP</td><td>可选事件转发</td><td>无需；F：SSH（可选）</td></tr>
+        <tr><td><strong>Linux 服务器</strong></td><td>ICMP；snmpd</td><td>snmpd 只读（rocommunity）+ 来源限制；温度可选 lm-sensors</td><td>可选 rsyslog 转发</td><td>无需；F：SSH 只读账号</td></tr>
+        <tr><td colspan="6" style="color:#5b6b80;">通用安全基线：SNMP 全部只读权限（禁 rw）、团体名非默认、来源限平台 IP；跨网段 / 高安全环境用 v3（认证 + 加密）；ICMP 与管理 IP 可达是一切模块的前提。</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h2 class="heading">附录 B：指标源对照速查（含验证状态标注）</h2>
+  <div class="table-wrap">
+    <div class="table-caption">OID 对照表（<span class="tag-std">标准</span> = 标准 MIB 确定 · <span class="tag-vendor">厂商</span> = 厂商私有常用 · <span class="tag-verify">待实测</span> = 接入前须验证）</div>
+    <table class="table dense" data-caption="OID对照表">
+      <colgroup><col style="width:16%"><col style="width:14%"><col style="width:38%"><col style="width:32%"></colgroup>
+      <thead><tr><th>指标</th><th>适用对象</th><th>OID / MIB</th><th>验证状态与备注</th></tr></thead>
+      <tbody>
+        <tr><td>系统描述 / 标识</td><td>全部</td><td class="mono">sysDescr 1.3.6.1.2.1.1.1.0<br>sysObjectID 1.3.6.1.2.1.1.2.0</td><td><span class="tag-std">标准</span>　发现识别主键</td></tr>
+        <tr><td>运行时间</td><td>全部</td><td class="mono">sysUpTime 1.3.6.1.2.1.1.3.0</td><td><span class="tag-std">标准</span>　用于重启检测（清零→计数器重置）</td></tr>
+        <tr><td>CPU（服务器）</td><td>服务器</td><td class="mono">hrProcessorLoad 1.3.6.1.2.1.25.3.3.1.2</td><td><span class="tag-std">标准</span>　HOST-RESOURCES，主机/服务器专用</td></tr>
+        <tr><td>内存（服务器）</td><td>服务器</td><td class="mono">hrStorageTable 1.3.6.1.2.1.25.2.3.1.*（Type .2 / Size .5 / Used .6）</td><td><span class="tag-std">标准</span>　按 hrStorageType 过滤 RAM 行，勿假定 index=1</td></tr>
+        <tr><td>CPU（网络设备）</td><td>交换机/防火墙</td><td class="mono">思科 9.9.109.1.1.1.1.8（cpmCPUTotal5minRev）<br>华为 2011.5.25.31.1.1.1.1.5<br>H3C 25506.2.6.1.1.1.1.6<br>锐捷 4881.1.1.10.2.1.1.x</td><td>思科 <span class="tag-vendor">厂商常用</span>；华为 / H3C / 锐捷 <span class="tag-verify">建议实测</span>（由能力探测流程验证）</td></tr>
+        <tr><td>内存（网络设备）</td><td>交换机/防火墙</td><td class="mono">思科 9.9.48.1.1.1.5/.6（Used/Free）<br>华为 2011.5.25.31.1.1.1.1.7<br>H3C 25506.2.6.1.1.1.1.8</td><td><span class="tag-vendor">厂商常用</span> / <span class="tag-verify">建议实测</span></td></tr>
+        <tr><td>温度（标准）</td><td>较新网络设备</td><td class="mono">entPhySensorValue 1.3.6.1.2.1.99.1.1.1.4（+ Type .1 / Scale .2）</td><td><span class="tag-std">标准</span>　Scale 为 10 的幂指数，动态换算；Type=9 摄氏度</td></tr>
+        <tr><td>温度（厂商备选）</td><td>网络设备</td><td class="mono">思科 9.9.13.1.3.1.3（ENVMON）<br>华为 2011.6.3.4.1.1.x<br>H3C 25506.2.6.1.7.3.1.1.2<br>锐捷 4881.1.1.10.2.1.1.x</td><td>思科 <span class="tag-vendor">厂商常用</span>；其余 <span class="tag-verify">按机型实测</span>；读不到时 SSH 命令兜底</td></tr>
+        <tr><td>端口表（全部）</td><td>全部</td><td class="mono">ifTable / ifXTable：流量 in 2.2.1.2.2.1.10、out .16；速率 .5 / ifHighSpeed 31.1.1.1.15；<strong>管理状态 .7 / 链路状态 .8（判 up/down 用 .8）</strong>；端口名 31.1.1.1.1</td><td><span class="tag-std">标准</span>　流量为累计计数，差分算速率；64 位计数器优先</td></tr>
+        <tr><td>Linux 备选</td><td>Linux 服务器</td><td class="mono">UCD-SNMP-MIB 2021.10-11 系（ssCpu / ssMemory）</td><td><span class="tag-vendor">厂商常用</span>　HOST-RESOURCES 读不到时的备选</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <aside class="callout" data-variant="tip">
+    <p><strong>使用说明：</strong>本方案为架构与机制设计文档，所有厂商私有 OID 均以"能力探测 + 诊断面板验证"为准入流程（3.3），不预设不可验证的精确假设；设备端开启项以附录 A 总矩阵为验收核对单。项目既有文档链：源代码审查问题清单（2026-11-01）→ 复查报告（11-02）→ 复查核查总报告（11-03）→ 未完善项任务清单（11-03）→ 本方案（11-04）。</p>
+  </aside>
+
+  <!-- ===== 尾页 ===== -->
+  <section class="title end_page">
+    <h1>实现方案结束</h1>
+    <p>架构分层 × 5 数据域建模 × 双轨 OID 映射 × 三层保留策略</p>
+    <p>六类设备端开启项矩阵（SNMP / ICMP / syslog / NetFlow / SSH / LLDP）</p>
+    <p>P0 前置修复 + P1-P7 分阶段路径，P2 即达全链路演示节点</p>
+    <p>NetOpsPlatform v1.6.3 · 架构设计文档 · 2026-11-04</p>
+  </section>
+</body>
+</html>

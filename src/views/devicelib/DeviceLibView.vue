@@ -851,8 +851,10 @@ async function confirmImport() {
 
     let count = 0
     toImport.forEach(model => {
+      // 剔除解析阶段的临时标记（duplicate），避免污染数据模型并随导出扩散
+      const { duplicate, ...modelData } = model
       const newModel = {
-        ...model,
+        ...modelData,
         id: 'custom_' + Date.now().toString() + '_' + count
       }
       deviceLibStore.addModel(newModel)
@@ -925,7 +927,9 @@ function showAddDialog() {
 function editModel(model) {
   isEdit.value = true
   editId.value = model.id
-  form.value = { ...defaultForm(), ...model }
+  // 深拷贝 model，避免 form.sfpType（数组）与 store 中模型共享同一引用，
+  // 导致 el-select 多选在未点保存（取消）时就改写设备库数据（脏写）
+  form.value = { ...defaultForm(), ...JSON.parse(JSON.stringify(model)) }
   dialogVisible.value = true
 }
 
@@ -963,13 +967,22 @@ function saveModel() {
     const originalModel = deviceLibStore.models.find(m => m.id === editId.value)
     if (originalModel && originalModel.isCustom === false) {
       const newName = `${form.value.name}(自定义)`
-      deviceLibStore.addModel({
-        ...form.value,
-        name: newName,
-        isCustom: true,
-        id: 'custom_' + Date.now()
-      })
-      ElMessage.success(`已创建自定义副本「${newName}」`)
+      // 避免多次编辑同一内置型号堆积多份同名副本：已存在同名自定义副本则更新之
+      const existingCustom = deviceLibStore.models.find(
+        m => m.name === newName && m.isCustom === true
+      )
+      if (existingCustom) {
+        deviceLibStore.updateModel(existingCustom.id, { ...form.value, name: newName, isCustom: true })
+        ElMessage.success(`已更新自定义副本「${newName}」`)
+      } else {
+        deviceLibStore.addModel({
+          ...form.value,
+          name: newName,
+          isCustom: true,
+          id: 'custom_' + Date.now()
+        })
+        ElMessage.success(`已创建自定义副本「${newName}」`)
+      }
       dialogVisible.value = false
     } else {
       deviceLibStore.updateModel(editId.value, { ...form.value, isCustom: true })

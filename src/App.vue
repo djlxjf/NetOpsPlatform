@@ -125,6 +125,7 @@ onMounted(async () => {
   if (window.electronAPI) {
     window.electronAPI.onBeforeClose(async () => {
       logger.info('收到 before-close，开始自动保存数据...')
+      let saveOk = true
       try {
         await deviceStore.save()
         await cabinetStore.save()
@@ -133,11 +134,21 @@ onMounted(async () => {
         if (window.electronAPI.dbFlush) {
           await window.electronAPI.dbFlush()
         }
-          logger.info('数据自动保存完成')
+        logger.info('数据自动保存完成')
       } catch (e) {
-        logger.error('自动保存数据失败', e)
+        // 6.8 安全发现：原实现 catch 仅记日志、随后仍无条件 confirmClose(true) 放行关窗，
+        // 导致自动保存失败即静默丢数据；此处改为保存失败时阻止关窗，避免数据丢失。
+        saveOk = false
+        logger.error('自动保存数据失败，已阻止关窗以防止数据丢失', e)
       }
-      window.electronAPI.confirmClose(true)
+      if (saveOk) {
+        window.electronAPI.confirmClose(true)
+      } else {
+        // 保存失败：不放行关窗，给用户在关窗前排查/重试的机会。
+        // 注意：主进程存在 3 秒强制关窗兜底（electron/main.js），如遇极端情况仍可能关窗，
+        // 建议 electron 端在该窗口内延长或取消强制关窗（已同步电子端审计）。
+        window.electronAPI.confirmClose(false)
+      }
     })
   }
 

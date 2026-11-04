@@ -149,8 +149,14 @@ export class CanvasEngine {
     this.render()
   }
 
-  /** 主渲染函数 */
+  /** 主渲染函数（纯脏标记：无脏层则整帧跳过，静止拓扑 0 CPU） */
   render() {
+    const d = this.dirtyLayers
+    // 无任何脏层时直接返回：不清除画布、不重绘，保留上一帧内容，避免静止拓扑持续 60fps 全量重绘
+    if (!d.background && !d.grid && !d.edges && !d.nodes && !d.selection && !d.overlay) {
+      return
+    }
+
     const ctx = this.ctx
     const { width, height } = this
     const { x: vx, y: vy, zoom } = this.viewport
@@ -159,7 +165,7 @@ export class CanvasEngine {
     const nodes = Array.isArray(this.store?.nodes) ? this.store.nodes : (this.store?.nodes ? Array.from(this.store.nodes) : [])
     const edges = Array.isArray(this.store?.edges) ? this.store.edges : (this.store?.edges ? Array.from(this.store.edges) : [])
 
-    // 始终重绘背景
+    // 进入本函数即说明存在脏层，需整体重绘（单 Canvas 每帧清屏，必须重绘所有可见层，否则内容被擦除）
     this._renderBackground(ctx, width, height)
 
     // 应用视口变换
@@ -167,38 +173,27 @@ export class CanvasEngine {
     ctx.translate(vx, vy)
     ctx.scale(zoom, zoom)
 
-    // 网格（仅在缩放变化时重绘）
-    if (this.dirtyLayers.grid) {
-      this._renderGrid(ctx, width, height)
-      this.dirtyLayers.grid = false
-    }
+    // 网格 / 连线 / 节点在脏帧内整体重绘
+    this._renderGrid(ctx, width, height)
+    this.edgeRenderer.render(ctx, edges)
+    this.nodeRenderer.render(ctx, nodes)
 
-    // 连线层：只要有连线就始终重绘（背景每帧清屏，dirty 未刷新会导致连线消失）
-    if (this.dirtyLayers.edges || edges.length > 0) {
-      this.edgeRenderer.render(ctx, edges)
-      this.dirtyLayers.edges = false
-    }
-
-    // 节点层：只要有节点就始终重绘（修复“画布空白看不到设备”）
-    if (this.dirtyLayers.nodes || nodes.length > 0) {
-      this.nodeRenderer.render(ctx, nodes)
-      this.dirtyLayers.nodes = false
-    }
-
-    // 选中层
-    if (this.dirtyLayers.selection) {
+    // 选中层（按需）
+    if (d.selection) {
       this._renderSelection(ctx, nodes)
-      this.dirtyLayers.selection = false
     }
 
     // 悬浮层（由交互管理器控制）
-    if (this.dirtyLayers.overlay) {
+    if (d.overlay) {
       this._renderOverlay(ctx)
-      this.dirtyLayers.overlay = false
     }
 
     ctx.restore()
 
+    // 重置全部脏标记
+    for (const key in this.dirtyLayers) {
+      this.dirtyLayers[key] = false
+    }
     this.dirty = false
   }
 

@@ -28,7 +28,7 @@ describe('config.heat / 状态色', () => {
   })
   it('STATUS_LABEL / TYPE_LABEL / STATUS_COLOR_NUM 三处真源一致', () => {
     expect(STATUS_LABEL.fault).toBe('故障')
-    expect(STATUS_COLOR_NUM.fault).toMatch(/^#/)
+    expect(STATUS_COLOR_NUM.fault).toBeTypeOf('number') // 真源 themeTokens.js 为数值 0xRRGGBB，非字符串
     expect(TYPE_LABEL.server).toBeTruthy()
   })
 })

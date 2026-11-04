@@ -20,16 +20,29 @@ export function isEncrypted(value) {
 export async function encryptSecret(text) {
   if (typeof text !== 'string' || !text) return text
   if (isEncrypted(text)) return text // 已加密，跳过
-  if (window.electronAPI?.credentialEncrypt) {
-    try {
-      const res = await window.electronAPI.credentialEncrypt(text)
-      if (res?.success) return res.data
-      if (res?.fallback) return text // safeStorage 不可用，降级明文
-    } catch (e) {
-      console.error('[credentialCrypto] 加密失败，降级明文', e)
-    }
+  // 纯 Web / vite preview（无安全加密能力）仅本地预览，允许降级明文并告警（c4#7：保留以兼容 Web）
+  if (!window.electronAPI?.credentialEncrypt) {
+    return warnAndReturnPlaintext(text)
   }
-  return text // Web 环境无 IPC，降级明文
+  // Electron 环境：加密能力不可用（safeStorage 缺失 / IPC 异常）一律"失败关闭"，
+  // 抛出错误阻止明文落盘，由调用方决定中止保存（对应总览 #19 凭据明文降级链）。
+  // 正常加密成功路径不受影响，主加密链路不被破坏。
+  const res = await window.electronAPI.credentialEncrypt(text)
+  if (res?.success) return res.data
+  throw new Error('凭据加密不可用（safeStorage 不可用或 IPC 失败），已阻止明文写入本地存储')
+}
+
+// 降级为明文存储时给出一次性告警（6.1 安全发现：原实现静默降级，无任何提示）
+let _plaintextDegradeWarned = false
+function warnAndReturnPlaintext(text) {
+  if (!_plaintextDegradeWarned) {
+    _plaintextDegradeWarned = true
+    console.warn(
+      '[credentialCrypto] 当前环境不支持凭据加密（无 safeStorage / 非 Electron），' +
+      '敏感字段将以明文形式写入本地存储，存在被本机其他程序读取的风险。'
+    )
+  }
+  return text
 }
 
 /** 解密敏感字段：非密文原样返回（幂等）；解密失败返回 null（安全审计 H-002） */

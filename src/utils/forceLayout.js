@@ -27,6 +27,8 @@ export function createForceLayout(options = {}) {
   let nodes = []
   let edges = []
   let simulation = null
+  // 斥力常数 k 仅依赖画布尺寸与节点数，初始化时计算一次（6.5：原实现每 tick 重算）
+  let repulsionK = 0
   
   /**
    * 初始化节点和边
@@ -48,13 +50,16 @@ export function createForceLayout(options = {}) {
       target: edge.target,
       weight: edge.weight || 1,
     }))
+
+    // 斥力常数仅在图规模确定后计算一次（6.5 性能优化）
+    repulsionK = Math.sqrt(width * height / (nodes.length || 1)) * nodeSpacing / 100
   }
   
   /**
    * 计算库仑力（节点间斥力）
    */
   function calculateRepulsion() {
-    const k = Math.sqrt(width * height / nodes.length) * nodeSpacing / 100
+    const k = repulsionK
     
     for (let i = 0; i < nodes.length; i++) {
       for (let j = i + 1; j < nodes.length; j++) {
@@ -181,11 +186,16 @@ export function createForceLayout(options = {}) {
    * @returns {Promise} 模拟完成的 Promise
    */
   function runAnimated(onTick) {
-    return new Promise((resolve) => {
+    let cancelled = false
+    const promise = new Promise((resolve) => {
       let currentAlpha = alpha
       let iteration = 0
-      
+
       function animate() {
+        if (cancelled) {
+          resolve(null)
+          return
+        }
         if (iteration >= iterations || currentAlpha < alphaMin) {
           resolve(nodes.map(n => ({
             id: n.id,
@@ -194,22 +204,25 @@ export function createForceLayout(options = {}) {
           })))
           return
         }
-        
+
         tick(currentAlpha)
         currentAlpha *= (1 - alphaDecay)
         iteration++
-        
+
         // 调用回调
         if (onTick) {
           onTick(nodes.map(n => ({ ...n })), currentAlpha, iteration)
         }
-        
+
         // 使用 requestAnimationFrame 实现平滑动画
         requestAnimationFrame(animate)
       }
-      
+
       animate()
     })
+    // 提供取消接口，避免组件卸载后动画继续引用已卸载状态（6.5 发现）
+    promise.cancel = () => { cancelled = true }
+    return promise
   }
   
   return {

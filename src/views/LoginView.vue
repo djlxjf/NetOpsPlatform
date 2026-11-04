@@ -722,7 +722,8 @@ async function handleForgotQuery() {
   try {
     const res = await authStore.getSecurityQuestion(forgotForm.username.trim())
     if (!res) {
-      ElMessage.error('该用户名未注册')
+      // 与登录通道口径保持一致：不暴露用户名是否存在，避免被免费枚举有效账号
+      ElMessage.error('未找到匹配的安全问题，请确认用户名是否正确')
       return
     }
     forgotLocked.value = !!res.locked
@@ -820,7 +821,10 @@ const filteredProjects = computed(() => {
 })
 
 function formatTime(t) {
-  return t ? dayjs(t).format('YYYY-MM-DD HH:mm') : ''
+  if (!t) return ''
+  const d = dayjs(t)
+  // 非法时间串（如脏数据）不应显示 "Invalid Date"，返回空串
+  return d.isValid() ? d.format('YYYY-MM-DD HH:mm') : ''
 }
 
 const form = reactive({
@@ -923,13 +927,21 @@ function confirmDelete(project) {
       cancelButtonText: '取消',
       type: 'warning'
     }
-  ).then(() => {
+  ).then(async () => {
     authStore.deleteProject(project.id)
     // 同时清理该项目的本地数据
     const keys = Object.keys(localStorage)
     for (const key of keys) {
       if (key.includes(project.id)) {
         localStorage.removeItem(key)
+      }
+    }
+    // Electron 桌面端：级联删除该项目在 SQLite 中的设备数据，避免“删项目留设备残数据”
+    if (window.electronAPI?.dbDeviceDeleteByProject) {
+      try {
+        await window.electronAPI.dbDeviceDeleteByProject(project.id)
+      } catch (e) {
+        console.error('清理项目设备数据失败', e)
       }
     }
     ElMessage.success('项目已删除')

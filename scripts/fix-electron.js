@@ -2,8 +2,11 @@ const fs = require('fs');
 const path = require('path');
 
 const electronSource = path.join(__dirname, '..', 'node_modules', 'electron');
-const electronDest = path.join('D:/NetOps-Platform-Release/win-unpacked/resources/app/node_modules/electron');
-const winUnpackedDir = path.join('D:/NetOps-Platform-Release/win-unpacked');
+// 不再硬编码他人机器路径（原 D:/NetOps-Platform-Release/...）。
+// 发布产物目录可通过环境变量 NETOPS_RELEASE_DIR 指定，默认回退到本项目 release/win-unpacked。
+const winUnpackedDir = process.env.NETOPS_RELEASE_DIR
+  || path.resolve(__dirname, '..', 'release', 'win-unpacked');
+const electronDest = path.join(winUnpackedDir, 'resources', 'app', 'node_modules', 'electron');
 
 console.log('Fixing electron module for packaged app...');
 

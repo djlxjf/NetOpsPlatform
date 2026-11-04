@@ -8,8 +8,13 @@ const CONFIG_TEMPLATES_KEY = 'config_templates'
 const AUTO_BACKUP_KEY = 'auto_backup_config'
 
 // 生成带用户维度的 localStorage key（与 db-sync-utils 的 netops_<dataType>_<username> 惯例一致）
+// 统一从 netops_user 取当前用户名，避免直读未赋值的 __CURRENT_USER__ 导致恒落 _default 桶
 function getStorageKey(key) {
-  const username = window.__CURRENT_USER__ || 'default'
+  let username = 'default'
+  try {
+    const u = JSON.parse(localStorage.getItem('netops_user') || 'null')
+    if (u && u.username) username = u.username
+  } catch (e) {}
   return `netops_${key}_${username}`
 }
 
@@ -73,7 +78,7 @@ export const useConfigStore = defineStore('config', () => {
   // 添加新配置
   function addConfig(configData) {
     const config = {
-      id: Date.now().toString(),
+      id: 'cfg_' + Date.now().toString() + Math.random().toString(36).slice(2, 6),
       name: configData.name,
       deviceId: configData.deviceId,
       deviceName: configData.deviceName,
@@ -85,19 +90,18 @@ export const useConfigStore = defineStore('config', () => {
       updatedAt: new Date().toISOString()
     }
     configs.value.unshift(config)
-    
+
     // 保存到历史版本
     history.value.unshift({
-      id: Date.now().toString(),
+      id: 'hist_' + Date.now().toString() + Math.random().toString(36).slice(2, 6),
       configId: config.id,
       version: 1,
       content: config.content,
       createdAt: config.createdAt
     })
-    
+
     save()
-    saveHistory()
-    
+
     return config
   }
 
@@ -117,7 +121,7 @@ export const useConfigStore = defineStore('config', () => {
       
       // 保存到历史版本
       history.value.unshift({
-        id: Date.now().toString(),
+        id: 'hist_' + Date.now().toString() + Math.random().toString(36).slice(2, 6),
         configId: id,
         version: newVersion,
         content: configData.content !== undefined ? configData.content : oldConfig.content,
@@ -125,8 +129,7 @@ export const useConfigStore = defineStore('config', () => {
       })
       
       save()
-      saveHistory()
-      
+
       return configs.value[index]
     }
     return null
@@ -330,8 +333,14 @@ export const useConfigStore = defineStore('config', () => {
         return new Date(now.getTime() + 24 * 60 * 60 * 1000).toISOString()
       case 'weekly':
         return new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000).toISOString()
-      case 'monthly':
-        return new Date(now.getFullYear(), now.getMonth() + 1, now.getDate()).toISOString()
+      case 'monthly': {
+        // 安全跨月：目标月若无对应日（如 1/31 → 2 月无 31 日）则回退到月末
+        const d = new Date(now.getFullYear(), now.getMonth(), 1)
+        d.setMonth(d.getMonth() + 1)
+        d.setDate(now.getDate())
+        if (d.getDate() !== now.getDate()) d.setDate(0)
+        return d.toISOString()
+      }
       default:
         return new Date(now.getTime() + 24 * 60 * 60 * 1000).toISOString()
     }
@@ -409,6 +418,12 @@ export const useConfigStore = defineStore('config', () => {
           )
         }
       }
+    }
+
+    // 全局兜底：即使 keepVersions 未配置（0/无限），也限制历史总量，避免历史无限膨胀撑爆存储
+    const GLOBAL_HISTORY_CAP = 10000
+    if (history.value.length > GLOBAL_HISTORY_CAP) {
+      history.value = history.value.slice(0, GLOBAL_HISTORY_CAP)
     }
 
     // 更新备份时间

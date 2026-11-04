@@ -52,8 +52,8 @@ class AlertDAO {
       UPDATE alerts 
       SET status = @status,
           resolved_at = CASE WHEN @status = 'resolved' THEN CURRENT_TIMESTAMP ELSE resolved_at END,
-          resolved_by = @resolved_by,
-          resolution_note = @resolution_note
+          resolved_by = CASE WHEN @status = 'resolved' THEN @resolved_by ELSE resolved_by END,
+          resolution_note = CASE WHEN @status = 'resolved' THEN @resolution_note ELSE resolution_note END
       WHERE id = @id
     `)
     
@@ -109,7 +109,7 @@ class AlertDAO {
   /**
    * 查找所有告警
    */
-  findAll(filters = {}) {
+  findAll(filters = {}, limit = null, offset = null) {
     const db = this.getDB()
     
     let sql = 'SELECT * FROM alerts WHERE 1=1'
@@ -131,6 +131,17 @@ class AlertDAO {
     }
     
     sql += ' ORDER BY last_triggered DESC'
+    
+    // 可选分页：仅当显式传入正整数 limit 时附加 LIMIT/OFFSET，避免告警风暴时
+    // 一次性返回全表（缺省行为不变）
+    if (Number.isInteger(limit) && limit > 0) {
+      sql += ' LIMIT @_limit'
+      params._limit = limit
+      if (Number.isInteger(offset) && offset >= 0) {
+        sql += ' OFFSET @_offset'
+        params._offset = offset
+      }
+    }
     
     const stmt = db.prepare(sql)
     return stmt.all(params)

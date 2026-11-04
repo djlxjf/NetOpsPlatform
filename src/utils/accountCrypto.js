@@ -10,7 +10,8 @@
  *   与现代浏览器均可用；不可用时抛出明确错误，静默降级明文是不安全的
  */
 
-const PBKDF2_ITERATIONS = 150000
+// 6.1 安全发现：OWASP 对 PBKDF2-SHA256 现行建议为 600,000 次；旧值 150,000 偏低
+const PBKDF2_ITERATIONS = 600000
 const SALT_BYTES = 16
 const HASH_BYTES = 32
 
@@ -93,9 +94,15 @@ export function normalizeAnswer(answer) {
 export function validatePassword(pwd) {
   const s = String(pwd || '')
   if (!s) return '密码不能为空'
-  if (s.length < 6) return '密码长度至少 6 位'
+  if (s.length < 8) return '密码长度至少 8 位'
   if (s.length > 64) return '密码长度不能超过 64 位'
   if (/\s/.test(s)) return '密码不能包含空格'
+  // 至少包含两类字符（字母 / 数字 / 特殊符号），提升离线爆破成本（c5.3）
+  const hasLetter = /[a-zA-Z]/.test(s)
+  const hasDigit = /\d/.test(s)
+  const hasSpecial = /[^a-zA-Z0-9\s]/.test(s)
+  const classes = [hasLetter, hasDigit, hasSpecial].filter(Boolean).length
+  if (classes < 2) return '密码需至少包含字母、数字或特殊符号中的两类'
   return null
 }
 

@@ -320,20 +320,10 @@ export class IntelligentRouter {
    * 预测下一个可能访问的资源
    */
   predictNextResources() {
-    const currentPath = window.location.pathname;
-    const predictions = {
-      '/': ['/devices', '/dashboard'],
-      '/devices': ['/devices/detail', '/cabinets'],
-      '/cabinets': ['/devices', '/topology'],
-      '/topology': ['/devices', '/cabinets'],
-    };
-    
-    const nextPaths = predictions[currentPath] || ['/dashboard'];
-    
-    return nextPaths.map(path => {
-      // 转换为实际的资源路径
-      return `/assets/js/pages${path}.js`;
-    });
+    // 6.3 安全/健壮性发现：原实现拼接 /assets/js/pages*.js 这类无 hash 的死链，
+    // Vite 产物均带 hash，每次启动都会产生 404 控制台噪音；在可靠资源清单就绪前
+    // 不预取任何资源（与 enablePreloading 的提前 return 策略一致）。
+    return [];
   }
   
   /**
@@ -388,11 +378,12 @@ export class IntelligentRouter {
   enableCodeSplitting() {
     // 监听路由变化，动态导入非关键组件
     if (this.performanceMonitor) {
-      window.addEventListener('autonomous-optimization', (event) => {
+      this._codeSplittingHandler = (event) => {
         if (event.detail.type === 'code-splitting') {
           this.dynamicallyImportNonCritical();
         }
-      });
+      };
+      window.addEventListener('autonomous-optimization', this._codeSplittingHandler);
     }
     
     console.log('[IntelligentRouter] Code splitting enabled');
@@ -467,13 +458,14 @@ export class IntelligentRouter {
     const qualityLevel = qualityMap[quality] || 0.75;
     
     // 对 Canvas 绘制的图片进行质量优化
-    window.addEventListener('canvas-to-blob', (event) => {
+    this._imageOptHandler = (event) => {
       if (event.detail && event.detail.canvas) {
         event.detail.canvas.toBlob((blob) => {
           // 可以在这里进行质量压缩
         }, 'image/jpeg', qualityLevel);
       }
-    });
+    };
+    window.addEventListener('canvas-to-blob', this._imageOptHandler);
     
     console.log(`[IntelligentRouter] Image optimization enabled: ${quality} quality`);
   }
@@ -537,7 +529,14 @@ export class IntelligentRouter {
     
     // 存储结果
     const resultsKey = `ab-test-results-${name}`;
-    const results = JSON.parse(localStorage.getItem(resultsKey) || '{}');
+    let results;
+    try {
+      results = JSON.parse(localStorage.getItem(resultsKey) || '{}');
+    } catch (e) {
+      // 6.3 发现：localStorage 中损坏的 JSON 会导致 recordABTestResult 整体失败
+      console.warn(`[IntelligentRouter] A/B 测试结果解析失败，已重置: ${name}`, e);
+      results = {};
+    }
     
     if (!results[test.group]) {
       results[test.group] = [];
@@ -553,7 +552,7 @@ export class IntelligentRouter {
     localStorage.setItem(resultsKey, JSON.stringify(results));
     
     // 检查是否有足够数据做出决策
-    this.evaluateABTest(name, results);
+    this.evaluateABTest(name, results, resultsKey);
   }
   
   /**
@@ -571,7 +570,7 @@ export class IntelligentRouter {
   /**
    * 评估 A/B 测试结果
    */
-  evaluateABTest(name, results) {
+  evaluateABTest(name, results, resultsKey) {
     const groupKeys = Object.keys(results);
     
     // 至少需要两个组
@@ -624,7 +623,12 @@ export class IntelligentRouter {
       // 清理
       this.abTestGroups.delete(name);
       localStorage.removeItem(`ab-test-${name}`);
-      localStorage.removeItem(resultsKey);
+      // 6.3 发现：resultsKey 原仅在 recordABTestResult 作用域内定义，
+      // 此处直接引用会抛 ReferenceError，导致清理中断、历史结果永久累积；
+      // 改为使用传入的 resultsKey 参数。
+      if (resultsKey) {
+        localStorage.removeItem(resultsKey);
+      }
     }
   }
   
@@ -654,6 +658,16 @@ export class IntelligentRouter {
     // 清理观察者
     if (this.imageObserver) {
       this.imageObserver.disconnect();
+    }
+
+    // 清理自主优化监听器（6.3 发现：原实现注册后从不移除，导致监听器累积）
+    if (this._codeSplittingHandler) {
+      window.removeEventListener('autonomous-optimization', this._codeSplittingHandler);
+      this._codeSplittingHandler = null;
+    }
+    if (this._imageOptHandler) {
+      window.removeEventListener('canvas-to-blob', this._imageOptHandler);
+      this._imageOptHandler = null;
     }
     
     console.log('[IntelligentRouter] Strategy reset');

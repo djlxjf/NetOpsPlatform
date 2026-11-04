@@ -17,6 +17,17 @@ const MONITOR_KEYWORDS = [
 ]
 
 /**
+ * 关键词匹配：中文关键词用包含匹配（中文无词边界问题）；
+ * 英文/数字关键词要求词边界，避免 'ups' 误命中 'GRUPS200'、'ipc' 误命中 'IPCamera'。
+ */
+function keywordMatch(text, kw) {
+  if (!text) return false
+  if (/[\u4e00-\u9fa5]/.test(kw)) return text.includes(kw)
+  const escaped = kw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  return new RegExp('(^|[^a-z0-9])' + escaped + '(?=$|[^a-z0-9])', 'i').test(text)
+}
+
+/**
  * 判断设备是否为网络设备（排除摄像头/NVR/监控类）
  * @param {Object} device - 设备对象，含 type/name/model 字段
  * @returns {boolean}
@@ -29,12 +40,12 @@ export function isNetworkDevice(device) {
 
   // 排除监控类
   const isMonitor = MONITOR_KEYWORDS.some(kw =>
-    type.includes(kw) || name.includes(kw) || model.includes(kw)
+    keywordMatch(type, kw) || keywordMatch(name, kw) || keywordMatch(model, kw)
   )
   if (isMonitor) return false
 
   return NETWORK_DEVICE_KEYWORDS.some(kw =>
-    type.includes(kw) || name.includes(kw) || model.includes(kw)
+    keywordMatch(type, kw) || keywordMatch(name, kw) || keywordMatch(model, kw)
   )
 }
 

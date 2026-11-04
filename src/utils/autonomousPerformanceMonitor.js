@@ -27,6 +27,7 @@ export class AutonomousPerformanceMonitor {
     this.anomalyDetector = new AnomalyDetector();
     this.isRunning = false;
     this.monitoringInterval = null;
+    this._observers = []; // 6.4 发现：跟踪所有 PerformanceObserver 以便 stop() 时 disconnect
     
     // 合并自定义阈值
     this.thresholds = { ...this.thresholds, ...options.thresholds };
@@ -73,40 +74,46 @@ export class AutonomousPerformanceMonitor {
   observeWebVitals() {
     // FCP - First Contentful Paint
     try {
-      new PerformanceObserver((list) => {
+      const obs = new PerformanceObserver((list) => {
         const entries = list.getEntries();
         entries.forEach(entry => {
           this.metrics.webVitals.fcp = entry.startTime;
           this.evaluateMetric('fcp', entry.startTime);
         });
-      }).observe({ type: 'paint' });
+      });
+      obs.observe({ type: 'paint' });
+      this._observers.push(obs);
     } catch (err) {
       console.warn('[AutonomousOptimizer] FCP observation not supported:', err.message);
     }
     
     // LCP - Largest Contentful Paint
     try {
-      new PerformanceObserver((list) => {
+      const obs = new PerformanceObserver((list) => {
         const entries = list.getEntries();
         entries.forEach(entry => {
           this.metrics.webVitals.lcp = entry.startTime;
           this.evaluateMetric('lcp', entry.startTime);
         });
-      }).observe({ type: 'largest-contentful-paint' });
+      });
+      obs.observe({ type: 'largest-contentful-paint' });
+      this._observers.push(obs);
     } catch (err) {
       console.warn('[AutonomousOptimizer] LCP observation not supported:', err.message);
     }
     
     // FID - First Input Delay
     try {
-      new PerformanceObserver((list) => {
+      const obs = new PerformanceObserver((list) => {
         const entries = list.getEntries();
         entries.forEach(entry => {
           const fid = entry.processingStart - entry.startTime;
           this.metrics.webVitals.fid = fid;
           this.evaluateMetric('fid', fid);
         });
-      }).observe({ type: 'first-input' });
+      });
+      obs.observe({ type: 'first-input' });
+      this._observers.push(obs);
     } catch (err) {
       console.warn('[AutonomousOptimizer] FID observation not supported:', err.message);
     }
@@ -114,7 +121,7 @@ export class AutonomousPerformanceMonitor {
     // CLS - Cumulative Layout Shift
     try {
       let clsValue = 0;
-      new PerformanceObserver((list) => {
+      const obs = new PerformanceObserver((list) => {
         const entries = list.getEntries();
         entries.forEach(entry => {
           if (!entry.hadRecentInput) {
@@ -123,7 +130,9 @@ export class AutonomousPerformanceMonitor {
         });
         this.metrics.webVitals.cls = clsValue;
         this.evaluateMetric('cls', clsValue);
-      }).observe({ type: 'layout-shift' });
+      });
+      obs.observe({ type: 'layout-shift' });
+      this._observers.push(obs);
     } catch (err) {
       console.warn('[AutonomousOptimizer] CLS observation not supported:', err.message);
     }
@@ -134,7 +143,7 @@ export class AutonomousPerformanceMonitor {
    */
   observeResourceTiming() {
     try {
-      new PerformanceObserver((list) => {
+      const obs = new PerformanceObserver((list) => {
         const entries = list.getEntries();
         entries.forEach(entry => {
           // 只记录大于 100ms 的资源
@@ -162,7 +171,9 @@ export class AutonomousPerformanceMonitor {
         if (this.metrics.resourceTiming.length > 100) {
           this.metrics.resourceTiming = this.metrics.resourceTiming.slice(-100);
         }
-      }).observe({ type: 'resource', buffered: true });
+      });
+      obs.observe({ type: 'resource', buffered: true });
+      this._observers.push(obs);
     } catch (err) {
       console.warn('[AutonomousOptimizer] Resource timing observation not supported:', err.message);
     }
@@ -516,6 +527,15 @@ export class AutonomousPerformanceMonitor {
     if (this.memoryInterval) {
       clearInterval(this.memoryInterval);
       this.memoryInterval = null;
+    }
+    
+    // 6.4 发现：start() 创建的 5 个 PerformanceObserver 在 stop() 中未 disconnect，
+    // 导致 stop 后回调仍被触发、统计数据继续累积。此处统一断开。
+    if (this._observers && this._observers.length) {
+      this._observers.forEach(obs => {
+        try { obs.disconnect(); } catch (e) { /* 忽略 */ }
+      });
+      this._observers = [];
     }
     
     console.log('[AutonomousOptimizer] Performance monitoring stopped');

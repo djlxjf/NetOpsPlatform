@@ -230,6 +230,7 @@ const emit = defineEmits(['port-click'])
 // Store
 const portStateStore = usePortStateStore()
 const rdpCabinetStore = useCabinetStore()
+const rdpDeviceStore = useDeviceStore()
 
 // 视图模式：true = 3D 模型（默认），false = 2D 面板
 const view3d = ref(true)
@@ -278,6 +279,8 @@ function detectPanelPorts() {
   try {
     data = ctx.getImageData(0, 0, W, H).data
   } catch (e) {
+    // 跨域污染画布时无法读取像素，提示而非静默失败
+    console.warn('面板图像素读取失败（可能为跨域污染），端口热点检测跳过', e)
     return
   }
   const n = W * H
@@ -339,7 +342,8 @@ function detectPanelPorts() {
       }
     }
   }
-  detectedPorts.value = { src: img.currentSrc || img.src, rows }
+  // 用权威的 panelImage 作为缓存键，避免 img.src 绝对化后与相对路径比对失败导致守卫失效
+  detectedPorts.value = { src: panelData.value?.panelImage || img.currentSrc || img.src, rows }
 }
 
 // 提示JSON
@@ -359,11 +363,25 @@ const hintJson = computed(() => JSON.stringify({
   ]
 }, null, 2))
 
+// 仅允许安全协议的图片地址（相对路径 / http(s) / data:image），拦截 file://、javascript: 等
+function isSafeImageUrl(url) {
+  if (typeof url !== 'string' || !url) return false
+  const u = url.trim().toLowerCase()
+  if (/^[a-z][a-z0-9+.-]*:/.test(u)) {
+    // 带协议前缀：仅放行 http/https/data:image
+    return u.startsWith('http://') || u.startsWith('https://') || u.startsWith('data:image/')
+  }
+  // 相对路径（./、../、/ 开头或普通文件名）视为安全
+  return true
+}
+
 // 验证面板数据结构的函数
 function validatePanelData(data) {
   if (!data || typeof data !== 'object') return false
   if (typeof data.panelWidth !== 'number' || typeof data.panelHeight !== 'number') return false
   if (data.logo && typeof data.logo !== 'object') return false
+  if (data.logo && typeof data.logo.src === 'string' && !isSafeImageUrl(data.logo.src)) return false
+  if (typeof data.panelImage === 'string' && !isSafeImageUrl(data.panelImage)) return false
   if (data.modelLabel && typeof data.modelLabel !== 'object') return false
   if (!Array.isArray(data.ports)) return false
   // 验证每个端口的数据结构
@@ -461,10 +479,10 @@ function getPortHasData(portId) {
 // 方法：获取LED状态
 function getLedStatus(led) {
   if (!props.device) return 'off'
-  if (led.id === 'sys' || led.id === 'sys') {
+  if (led.id === 'sys' || led.id === 'system') {
     return props.device.status === 'online' ? 'on' : 'off'
   }
-  if (led.id === 'pwr' || led.id === 'pwr') {
+  if (led.id === 'pwr' || led.id === 'power') {
     return 'on' // 电源灯常亮
   }
   if (led.id === 'alm' || led.id === 'alarm') {
@@ -511,7 +529,6 @@ const portHotspots = computed(() => {
   const baseX = img ? img.offsetLeft : 0
   const baseY = img ? img.offsetTop : 0
   const spots = []
-  const rdpDeviceStore = useDeviceStore()
   function push(portId, portNum, portType, name, cxPct, cyPct, wPct, hPct) {
     const normId = normalizePortId(portId)
     const connected = portStateStore.isPortOccupied(devId, normId)
@@ -543,7 +560,8 @@ const portHotspots = computed(() => {
   }
   // 1) 优先使用运行时图像检测到的真实端口位置（贴合任意面板图）
   const det = detectedPorts.value
-  if (det && det.rows && det.rows.length) {
+  // 仅当检测结果来自当前面板图时才采用，避免切换设备/面板图后旧图检测错位叠加
+  if (det && det.src === panelData.value.panelImage && det.rows && det.rows.length) {
     // 端口过少说明检测不可靠（深色/低对比/无数据端口面板），不生成错位热点
     let total = 0
     for (const row of det.rows) total += row.ports.length

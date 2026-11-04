@@ -69,27 +69,23 @@ export class PerformanceCircuitBreaker {
     
     this.isRunning = true;
     
-    // 监听性能指标更新
-    window.addEventListener('performance-update', (event) => {
-      this.recordMetric(event.detail);
+    // 监听性能指标更新（6.4 发现：start 用匿名箭头注册，stop 却用从未注册过的
+    // this.recordMetric/this.recordError 引用去 remove，三行 removeEventListener 全部无效；
+    // 此处改为保存具名引用，供 stop() 正确移除）
+    this._onPerfUpdate = (event) => this.recordMetric(event.detail);
+    this._onError = (event) => this.recordError({
+      type: 'js-error',
+      message: event.message,
+      timestamp: Date.now()
     });
-    
-    // 监听错误
-    window.addEventListener('error', (event) => {
-      this.recordError({
-        type: 'js-error',
-        message: event.message,
-        timestamp: Date.now()
-      });
+    this._onRejection = (event) => this.recordError({
+      type: 'promise-rejection',
+      message: event.reason,
+      timestamp: Date.now()
     });
-    
-    window.addEventListener('unhandledrejection', (event) => {
-      this.recordError({
-        type: 'promise-rejection',
-        message: event.reason,
-        timestamp: Date.now()
-      });
-    });
+    window.addEventListener('performance-update', this._onPerfUpdate);
+    window.addEventListener('error', this._onError);
+    window.addEventListener('unhandledrejection', this._onRejection);
     
     console.log('[CircuitBreaker] Circuit breaker started');
   }
@@ -282,8 +278,11 @@ export class PerformanceCircuitBreaker {
       this.onStateChange(this.currentState, previousState, violations);
     }
     
-    // 定时尝试恢复
-    setTimeout(() => {
+    // 定时尝试恢复（6.4 发现：trip 无条件 setTimeout，若期间 manualReset 回到
+    // CLOSED，挂起的定时器仍会把状态强推 HALF_OPEN；改为保存定时器引用，
+    // 在 reset()/manualReset() 中清除）
+    this._halfOpenTimer = setTimeout(() => {
+      this._halfOpenTimer = null;
       this.moveToHalfOpen();
     }, this.config.timeout);
   }
@@ -297,6 +296,10 @@ export class PerformanceCircuitBreaker {
     const previousState = this.currentState;
     this.currentState = this.states.HALF_OPEN;
     this.successCount = 0;
+    // 6.4 发现：failureCount 从不衰减，进入 HALF_OPEN 后仍 >= 阈值，
+    // 任意新错误立即 re-trip，状态机在 OPEN/HALF_OPEN 间永久震荡；
+    // 进入半开态时清零失败计数，给恢复一个干净起点。
+    this.failureCount = 0;
     this.lastStateChange = Date.now();
     
     if (this.onStateChange) {
@@ -309,6 +312,12 @@ export class PerformanceCircuitBreaker {
    */
   reset() {
     console.info('[CircuitBreaker] Resetting to CLOSED state');
+    
+    // 清除可能存在的过期 half-open 定时器，避免状态被回拨
+    if (this._halfOpenTimer) {
+      clearTimeout(this._halfOpenTimer);
+      this._halfOpenTimer = null;
+    }
     
     const previousState = this.currentState;
     this.currentState = this.states.CLOSED;
@@ -472,17 +481,20 @@ export class PerformanceCircuitBreaker {
       });
     }
     
-    // 清理 localStorage 中的非关键数据
-    const criticalKeys = ['auth-token', 'user-preferences', 'theme'];
+    // 6.4 安全发现：原实现遍历 localStorage，删除所有值长度 > 1000 且不在
+    // ['auth-token','user-preferences','theme'] 白名单中的键；但该白名单与本项目
+    // 实际键名（netops_accounts / netops_user / netops_operation_logs / 各设备存储等）
+    // 完全不符，一旦被激活会连带删除账户库与设备数据，构成数据自毁雷。
+    // 改为仅清理带显式缓存前缀的键（本项目当前并无此类键，避免误删业务数据）。
+    const CACHE_KEY_PREFIX = 'netops-cache-';
+    const keysToRemove = [];
     for (let i = 0; i < localStorage.length; i++) {
       const key = localStorage.key(i);
-      if (!criticalKeys.includes(key)) {
-        const value = localStorage.getItem(key);
-        if (value && value.length > 1000) {  // 只清理大值
-          localStorage.removeItem(key);
-        }
+      if (key && key.startsWith(CACHE_KEY_PREFIX)) {
+        keysToRemove.push(key);
       }
     }
+    keysToRemove.forEach(key => localStorage.removeItem(key));
     
     console.log('[CircuitBreaker] Caches cleared');
   }
@@ -547,10 +559,19 @@ export class PerformanceCircuitBreaker {
   stop() {
     this.isRunning = false;
     
-    // 移除事件监听器
-    window.removeEventListener('performance-update', this.recordMetric);
-    window.removeEventListener('error', this.recordError);
-    window.removeEventListener('unhandledrejection', this.recordError);
+    // 移除事件监听器（使用 start() 中保存的具名引用）
+    if (this._onPerfUpdate) {
+      window.removeEventListener('performance-update', this._onPerfUpdate);
+      this._onPerfUpdate = null;
+    }
+    if (this._onError) {
+      window.removeEventListener('error', this._onError);
+      this._onError = null;
+    }
+    if (this._onRejection) {
+      window.removeEventListener('unhandledrejection', this._onRejection);
+      this._onRejection = null;
+    }
     
     console.log('[CircuitBreaker] Circuit breaker stopped');
   }

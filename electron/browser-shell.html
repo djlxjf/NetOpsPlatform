@@ -217,7 +217,7 @@
          （含 LAN 上任何被攻破或仿冒的设备）获得跨源读取能力。
          本 webview 的 preload 仅修正视口高度（见 webview-preload.js），
          不依赖跨源访问，故移除不影响功能；同时显式关闭 node 集成。 -->
-    <webview id="webview" src="about:blank" allowpopups nodeintegration=no webpreferences="contextIsolation=yes" preload="webview-preload.js"></webview>
+    <webview id="webview" src="about:blank" allowpopups webpreferences="contextIsolation=yes, sandbox=yes, nodeIntegration=no" preload="webview-preload.js"></webview>
   </div>
 
   <div class="error-overlay" id="errorOverlay">
@@ -237,7 +237,15 @@
 
   <script>
     const params = new URLSearchParams(window.location.search);
-    let initialUrl = params.get('url') || 'about:blank';
+    // 仅允许 http/https（或 about:blank）作为内置浏览器目标，拒绝 file:// 等本地/危险协议
+    function isSafeHttpUrl(u) {
+      try {
+        const p = new URL(u);
+        return p.protocol === 'http:' || p.protocol === 'https:';
+      } catch (e) { return false; }
+    }
+    let initialUrl = params.get('url');
+    if (!initialUrl || !isSafeHttpUrl(initialUrl)) initialUrl = 'about:blank';
     const webview = document.getElementById('webview');
     const urlbar = document.getElementById('urlbar');
     const statusEl = document.getElementById('status');
@@ -350,6 +358,8 @@
     }
 
     function loadInitialUrl(url) {
+      // 仅允许 http/https 或 about:blank，拒绝 file:// 等本地/危险协议
+      if (url !== 'about:blank' && !isSafeHttpUrl(url)) url = 'about:blank';
       setUrl(url);
       if (url !== 'about:blank') {
         setStatus('正在加载...', 'loading');
@@ -411,7 +421,13 @@
         setUrl('about:blank');
         return;
       }
-      if (!url.match(/^https?:\/\//i) && !url.match(/^file:\/\//i)) {
+      // 收口导航入口（安全审计 c5.3）：仅允许 http/https。
+      // 显式拒绝 file:// 等本地/危险协议，避免把本地含脚本文件加载进无 CSP 的 guest 页。
+      if (!/^https?:\/\//i.test(url)) {
+        if (/^file:\/\//i.test(url)) {
+          showError('出于安全原因，不允许在内置浏览器中加载本地文件 (file://)', url);
+          return;
+        }
         url = 'http://' + url;
       }
       hideError();

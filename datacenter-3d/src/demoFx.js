@@ -9,6 +9,7 @@
 //   dispose()                  —— 释放场景对象与监听
 //   visible                   —— 当前开关状态（供工具栏统一切换）
 import * as THREE from 'three';
+import { RACK } from './config.js';
 
 const STATUS = { normal: 0x34d399, warning: 0xf59e0b, fault: 0xef4444 };
 
@@ -31,7 +32,10 @@ export class AirflowFX {
     if (v) this._build(); else this._clear();
   }
   _rows() {
-    const racks = (this.app.racks && this.app.racks.racks) || [];
+    const all = (this.app.racks && this.app.racks.racks) || [];
+    // 仅取机柜类设备参与过道聚合：摄像机/探测器/灭火器/读卡器等吊装/壁挂小设备
+    // 高度 < 1.5m，混入会把过道中心拉偏，导致冷热通道演示推导失真。
+    const racks = all.filter((r) => RACK[r.type] && RACK[r.type].h >= 1.5);
     if (!racks.length) return [];
     const zs = [...new Set(racks.map((r) => Math.round((r.z || 0) * 2) / 2))].sort((a, b) => a - b);
     // 相邻两排之间即为一条过道：中点 Z + X 跨度
@@ -166,7 +170,15 @@ export class MeasureTool {
   _clear() {
     if (this.group) {
       this.app.sm.scene.remove(this.group);
-      this.group.traverse((o) => { if (o.geometry) o.geometry.dispose(); if (o.material) o.material.dispose(); });
+      this.group.traverse((o) => {
+        if (o.geometry) o.geometry.dispose();
+        if (o.material) {
+          // 测距标注的 SpriteMaterial 挂载独立 CanvasTexture（_draw 每次 new），
+          // 仅释放 material 会泄漏纹理句柄——须连带释放 material.map
+          if (o.material.map && typeof o.material.map.dispose === 'function') o.material.map.dispose();
+          o.material.dispose();
+        }
+      });
     }
     this.group = null;
   }
@@ -211,11 +223,20 @@ export class AlertBadges {
     for (const r of (this.app.racks.racks || [])) {
       if (r.status !== 'fault' && r.status !== 'warning') continue;
       const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: this._tex(), transparent: true, depthTest: false }));
-      sp.scale.set(1.1, 1.1, 1); sp.position.set(r.x || 0, 2.6, r.z || 0);
+      sp.scale.set(1.1, 1.1, 1);
+      const rh = (RACK[r.type] && RACK[r.type].h) || 2.0;
+      sp.position.set(r.x || 0, rh + 0.4, r.z || 0);
       this.app.sm.scene.add(sp); this.badges.push(sp);
     }
   }
-  _clear() { for (const s of this.badges) this.app.sm.scene.remove(s); this.badges = []; }
+  _clear() {
+    for (const s of this.badges) {
+      this.app.sm.scene.remove(s);
+      // 释放每台告警角标独占的 SpriteMaterial（纹理为共享单例 this._t，不可在此 dispose）
+      if (s.material && typeof s.material.dispose === 'function') s.material.dispose();
+    }
+    this.badges = [];
+  }
   update() {}
   dispose() { this._clear(); }
 }
@@ -434,7 +455,8 @@ export class DetailExport {
     ].join('\n');
     const blob = new Blob([lines], { type: 'text/plain' });
     const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
-    a.download = `机柜配置卡_${r.id || 'rack'}.txt`; a.click();
+    const safeId = String(r.id || 'rack').replace(/[\\/:*?"<>|]/g, '_').slice(0, 60);
+    a.download = `机柜配置卡_${safeId}.txt`; a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
     this.app.ui.toast('已导出机柜配置卡');
   }

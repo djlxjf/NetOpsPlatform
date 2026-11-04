@@ -4,7 +4,7 @@
 
 const fs = require('fs');
 const path = require('path');
-const { execSync } = require('child_process');
+const { execSync, execFileSync } = require('child_process');
 
 // 颜色输出
 const colors = {
@@ -55,7 +55,8 @@ function getCurrentVersion() {
 
 // 解析版本号
 function parseVersion(version) {
-  const parts = version.split('.');
+  // 仅取主版本号核心（去除 -beta 等预发布后缀），避免 "1.6.3-beta" 被静默截断为 1.6.3
+  const parts = version.split('-')[0].split('.');
   return {
     major: parseInt(parts[0]) || 0,
     minor: parseInt(parts[1]) || 0,
@@ -66,6 +67,7 @@ function parseVersion(version) {
 // 增加版本号
 function incrementVersion(type = 'patch') {
   const pkg = readPackageJson();
+  const oldVersion = pkg.version;
   const current = parseVersion(pkg.version);
   
   switch (type) {
@@ -88,7 +90,7 @@ function incrementVersion(type = 'patch') {
   pkg.version = newVersion;
   writePackageJson(pkg);
   
-  log(`✅ 版本已更新: ${getCurrentVersion()} → ${newVersion}`, 'green');
+  log(`✅ 版本已更新: ${oldVersion} → ${newVersion}`, 'green');
   return newVersion;
 }
 
@@ -146,11 +148,15 @@ function createGitTag(version) {
 function commitChanges(version, message) {
   try {
     execSync('git add package.json CHANGELOG.md', { stdio: 'inherit' });
-    execSync(`git commit -m "chore: release v${version} - ${message}"`, { stdio: 'inherit' });
+    // 以数组形式传参（execFileSync，无 shell 解释），避免 message 中承载 " 、&、$() 等字符时
+    // 逃逸引号注入任意命令（命令注入修复）。
+    execFileSync('git', ['commit', '-m', `chore: release v${version} - ${message}`], { stdio: 'inherit' });
     execSync('git push', { stdio: 'inherit' });
     log(`✅ 更改已提交并推送`, 'green');
   } catch (error) {
-    log(`❌ 提交更改失败: ${error.message}`, 'red');
+    // 提交/推送失败必须中断，否则后续 createGitTag 会在未推送的旧 commit 上打标，
+    // 产生指向错误提交且 CHANGELOG 不一致的 tag。
+    throw new Error(`提交更改失败: ${error.message}`);
   }
 }
 

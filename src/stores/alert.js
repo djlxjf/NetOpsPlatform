@@ -18,6 +18,16 @@ const ALERT_TYPES = {
   CUSTOM: 'custom'
 }
 
+// 已读状态镜像：DB（Electron）不持久化 alert.read 字段，重启后已读会复原（c5.2 L129-135）。
+// 用独立的 localStorage 集合记录已读 id，loadAlerts 时据此恢复，覆盖 Electron 与 Web 两条路径。
+const READ_IDS_KEY = 'netops_alert_read_ids'
+function loadReadIds() {
+  try { return new Set(JSON.parse(localStorage.getItem(READ_IDS_KEY) || '[]')) } catch (e) { return new Set() }
+}
+function saveReadIds(set) {
+  try { localStorage.setItem(READ_IDS_KEY, JSON.stringify([...set])) } catch (e) {}
+}
+
 export const useAlertStore = defineStore('alerts', () => {
   const alerts = ref([])
   const settings = ref({
@@ -53,6 +63,11 @@ export const useAlertStore = defineStore('alerts', () => {
         const username = window.__CURRENT_USER__ || 'default'
         const data = JSON.parse(localStorage.getItem(`netops_alerts_${username}`) || '[]')
         alerts.value = data
+      }
+      // 恢复已读状态镜像（c5.2 L129-135）
+      const readIds = loadReadIds()
+      if (readIds.size) {
+        alerts.value.forEach(a => { if (readIds.has(a.id)) a.read = true })
       }
     } catch (e) {
       logger.error('[AlertStore] 加载告警失败', e)
@@ -101,7 +116,7 @@ export const useAlertStore = defineStore('alerts', () => {
   // 添加新告警
   async function addAlert(options) {
     const alert = {
-      id: options.id || Date.now().toString(),
+      id: options.id || (Date.now().toString() + Math.random().toString(36).slice(2, 8)),
       title: options.title,
       message: options.message,
       level: options.level || ALERT_LEVELS.WARNING,
@@ -128,15 +143,19 @@ export const useAlertStore = defineStore('alerts', () => {
   // 标记为已读
   async function markAsRead(id) {
     const alert = alerts.value.find(a => a.id === id)
-    if (alert) {
-      alert.read = true
-      // 不需要保存到数据库，这只是前端状态
-    }
+    if (alert) alert.read = true
+    // 持久化已读状态镜像：DB（Electron）不存 read 字段，重启后会复原，故在此落 localStorage
+    const readIds = loadReadIds()
+    readIds.add(id)
+    saveReadIds(readIds)
   }
 
   // 标记全部为已读
   function markAllAsRead() {
     alerts.value.forEach(a => a.read = true)
+    const readIds = loadReadIds()
+    alerts.value.forEach(a => readIds.add(a.id))
+    saveReadIds(readIds)
   }
 
   // 删除告警
@@ -221,7 +240,21 @@ export const useAlertStore = defineStore('alerts', () => {
 
   // 触发通知
   function triggerNotification(alert) {
-    // 桌面通知：该能力未实现（主进程未提供 sendNotification 通道），暂不发送
+    // 桌面通知：主进程提供 notifyStatusChange 通道（preload 已暴露），尽量转发告警事件；
+    // Web / 旧版本无该通道时静默降级，不影响其余逻辑。
+    if (window.electronAPI?.notifyStatusChange) {
+      try {
+        window.electronAPI.notifyStatusChange({
+          level: alert.level,
+          deviceName: alert.deviceName,
+          message: alert.message,
+          type: alert.type,
+          timestamp: new Date().toISOString()
+        })
+      } catch (e) {
+        logger.error('桌面通知转发失败', e)
+      }
+    }
 
     // 播放声音
     if (settings.value.soundEnabled) {

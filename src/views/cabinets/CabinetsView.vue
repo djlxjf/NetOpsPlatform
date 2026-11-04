@@ -173,7 +173,7 @@
             <div
               class="u-bar"
               :style="{
-                width: (getUsedU(cabinet) / cabinet.totalU) * 100 + '%',
+                width: usagePercent(cabinet) + '%',
               }"
             ></div>
           </div>
@@ -183,6 +183,52 @@
     <div v-else class="empty-cabinets mac-card">
       <el-icon size="48" color="#484f58"><Box /></el-icon>
       <p>暂无机柜，点击「新建机柜」开始</p>
+    </div>
+
+    <!-- 机房规划布局（3D 规划同步）：展示在「机房规划」中摆放的机柜名称与位置信息 -->
+    <div class="plan-racks-section" v-if="planRacks.length > 0">
+      <div class="plan-racks-head">
+        <h3 class="plan-racks-title">
+          <el-icon><OfficeBuilding /></el-icon>
+          机房规划布局（3D 规划同步）
+        </h3>
+        <span class="plan-racks-tag" :class="planRackSource === 'user' ? 'is-user' : 'is-preset'">
+          {{ planRackSource === 'user' ? '用户规划成果' : '预设展示机房' }}
+        </span>
+      </div>
+      <p class="plan-racks-hint">
+        以下机柜来自「机房规划」中摆放的布局，已同步机柜名称与位置信息（行列 / 坐标），与上方网络机柜独立管理、互不影响。
+      </p>
+      <div class="plan-racks-grid">
+        <div
+          class="plan-rack-card mac-card"
+          v-for="r in planRacks"
+          :key="r.id"
+        >
+          <div class="plan-rack-top">
+            <span class="plan-rack-name">{{ r.name }}</span>
+            <span class="plan-rack-type" :class="`t-${r.type}`">{{ r.typeLabel }}</span>
+          </div>
+          <div class="plan-rack-row">
+            <span class="plan-rack-label">机柜编号</span>
+            <span class="plan-rack-val">{{ r.id }}</span>
+          </div>
+          <div class="plan-rack-row">
+            <span class="plan-rack-label">位置信息</span>
+            <span class="plan-rack-val">{{ r.position }}</span>
+          </div>
+          <div class="plan-rack-row">
+            <span class="plan-rack-label">坐标 (X / Z)</span>
+            <span class="plan-rack-val">{{ r.x }} / {{ r.z }} m</span>
+          </div>
+          <div class="plan-rack-row">
+            <span class="plan-rack-label">运行状态</span>
+            <span class="plan-rack-val" :class="`st-${r.status}`">
+              {{ r.status === 'fault' ? '故障' : r.status === 'warning' ? '预警' : '正常' }}
+            </span>
+          </div>
+        </div>
+      </div>
     </div>
 
     <!-- 机柜详情区 -->
@@ -1372,6 +1418,7 @@
 import { ref, computed, watch, nextTick, onMounted, onBeforeUnmount } from 'vue'
 import { useCabinetStore, useDeviceStore, useDeviceLibStore } from '../../stores'
 import { usePortStateStore } from '../../stores/portState'
+import { usePlanRackStore } from '../../stores/planRack'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import * as XLSX from 'xlsx'
 import DeviceDetailPanel from '../../components/DeviceDetailPanel.vue'
@@ -1402,6 +1449,11 @@ const cabinetStore = useCabinetStore()
 const deviceStore = useDeviceStore()
 const deviceLibStore = useDeviceLibStore()
 const portStateStore = usePortStateStore()
+// 3D 机房规划同步 store：承接「机房规划」中摆放的机柜名称与位置
+const planRackStore = usePlanRackStore()
+// 规划机架快照（含 name + position）：来自 3D 规划成果，与上方网络机柜互不影响
+const planRacks = computed(() => planRackStore.racks || [])
+const planRackSource = computed(() => planRackStore.source || 'preset')
 
 // 从 portStateStore 派生指定设备的连接（替代旧拓扑 store 的 getDeviceConnections）
 // 新版拓扑的连线完全派生自 portStateStore.getAllConnections()，不再维护旧拓扑 store
@@ -1665,7 +1717,7 @@ function getDeviceTypeLabel(type) {
 const ringPercent = computed(() => {
   const cab = selectedCabinet.value
   if (!cab) return 0
-  return Math.round((getUsedU(cab) / cab.totalU) * 100)
+  return Math.round(usagePercent(cab))
 })
 
 const ringDashArray = computed(() => {
@@ -1708,6 +1760,13 @@ function getUsedU(cabinet) {
   return used
 }
 
+// 机柜 U 位利用率（百分比）。防御 totalU 为 0 / undefined / 非数字，避免 NaN%
+function usagePercent(cabinet) {
+  const total = Number(cabinet?.totalU) || 0
+  if (!total) return 0
+  return (getUsedU(cabinet) / total) * 100
+}
+
 function getMountedTotalCount(cabinet) {
   if (!cabinet) return 0
   return getMountedDevices(cabinet).length + (cabinet.patchItems || []).length
@@ -1731,14 +1790,14 @@ function getMountedDevices(cabinet) {
       })
       // 设备范围是 [startU, startU + uSize)
       const uSize = d.uSize || 1
-      d._maxU = startU + uSize - 1/3
-      d._startU = startU
-      devices.push(d)
+      // 注意：不要直接给 store 中的设备对象写入临时排序字段，否则会随 setDeviceStatus
+      // 等整对象写库操作持久化进 SQLite，产生无法清除的脏数据（_maxU / _startU）
+      devices.push({ device: d, _maxU: startU + uSize - 1/3 })
     }
   })
   // 按最高U位从高到低排序（大的在上方先渲染）
   devices.sort((a, b) => b._maxU - a._maxU)
-  return devices
+  return devices.map(x => x.device)
 }
 
 // 获取某个U位占用的设备（考虑 1/3U 精度的范围检查）
@@ -2592,13 +2651,14 @@ function savePatchItem() {
     if (endU > totalU) { ElMessage.error('超出机柜范围'); return }
 
     const item = {
-      id: Date.now().toString(),
+      id: Date.now().toString() + '-' + Math.random().toString(36).slice(2, 8),
       category: 'network',
       deviceId: device.id,
       name: device.name,
       type: device.type || 'switch',
       uSize,
       startU,
+      uPosition: startU,
       // 自动生成A端位置标识（新增）
       aEndPosition: generatePortALabel(selectedCabinet.value, startU)
     }
@@ -2632,12 +2692,13 @@ function savePatchItem() {
   if (endU > totalU) { ElMessage.error('超出机柜范围'); return }
 
   const item = {
-    id: Date.now().toString(),
+    id: Date.now().toString() + '-' + Math.random().toString(36).slice(2, 8),
     category: form.category,
     itemType: form.category,
     name: form.name,
     uSize,
     startU,
+    uPosition: startU,
     ports: form.ports,
     fibers: form.fibers === 0 ? form.customFibers : form.fibers,
     fiberType: form.fiberType || 'SC', // 保存光纤接头类型
@@ -2737,38 +2798,6 @@ const cabinetNetworkDevices = computed(() => {
 
   return result
 })
-
-// 获取设备的端口列表
-function getDevicePorts(deviceId) {
-  const device = deviceStore.devices.find(d => d.id === deviceId)
-  if (!device) return []
-  const model = deviceLibStore.models.find(m => m.name === device.model)
-  const ports = []
-  if (model) {
-    const ethCount = model.ethernetPorts || 0
-    for (let i = 1; i <= ethCount; i++) {
-      ports.push({
-        id: `eth${i}`,
-        name: `GE0/0/${i}`,
-        customName: device.portNames?.[`eth${i}`] || null
-      })
-    }
-    const sfpCount = model.sfpPorts || 0
-    for (let i = 1; i <= sfpCount; i++) {
-      ports.push({
-        id: `sfp${i}`,
-        name: `SFP${i}`,
-        customName: device.portNames?.[`sfp${i}`] || null
-      })
-    }
-  }
-  if (ports.length === 0) {
-    for (let i = 1; i <= 24; i++) {
-      ports.push({ id: `eth${i}`, name: `GE0/0/${i}`, customName: device.portNames?.[`eth${i}`] || null })
-    }
-  }
-  return ports
-}
 
 // 辅助：生成全局端口ID（与portState.js一致）
 function makePortId(deviceId, portKey) {
@@ -3552,10 +3581,13 @@ function savePortNames() {
   // 保存到设备数据中
   const device = devicePanelData.value
   if (device) {
-    const portNames = {}
+    // 基于设备已有的 portNames 合并，避免覆盖其他界面（如设备管理页）已设置的自定义端口名
+    const portNames = { ...(device.portNames || {}) }
     updatedPorts.forEach(p => {
       if (p.customName && p.customName !== p.name) {
         portNames[p.id] = p.customName
+      } else {
+        delete portNames[p.id]
       }
     })
     // 更新设备的端口名称映射
@@ -3763,6 +3795,8 @@ function savePatchRename() {
   if (!device.portMap) device.portMap = {}
   if (!device.portMap[portNum]) device.portMap[portNum] = {}
   device.portMap[portNum].portName = patchRenameValue.value
+  // 持久化到 store / 数据库，否则仅修改内存对象，重启后批量命名全部丢失
+  deviceStore.updateDevice(device.id, { portMap: { ...device.portMap } })
 }
 
 function patchRenameNext() {
@@ -3802,7 +3836,10 @@ function getDeviceCabinetInfo(deviceId) {
         // 网络设备：匹配 item.deviceId；配线设备（patch/odf等）：匹配 item.id
         if (String(item.deviceId) === String(deviceId) || String(item.id) === String(deviceId)) {
           const cabinetName = cab.name || cab.id || '未知机柜'
-          return { cabinetName, name: cabinetName, uPosition: item.uPosition ? item.uPosition + 'U' : (item.label || '') }
+          // 配线设备的 U 位由持久化的 startU 决定（保存路径只写 startU，uPosition/label 不落库），
+          // 优先用 uPosition，缺失时回退 startU，避免“对端U位”恒为空
+          const uPos = item.uPosition != null ? item.uPosition : (item.startU != null ? item.startU : null)
+          return { cabinetName, name: cabinetName, uPosition: uPos != null ? uPos + 'U' : (item.label || '') }
         }
       }
     }
@@ -7553,6 +7590,119 @@ function removeFromPatchPanelForState(deviceId, portId) {
   background: var(--bg-glass);
   border: 1px solid var(--border-color);
   border-radius: var(--radius-md, 6px);
+}
+
+/* ===== 机房规划布局（3D 规划同步） ===== */
+.plan-racks-section {
+  margin-top: 18px;
+  padding: 16px;
+  background: var(--bg-glass, rgba(255, 255, 255, 0.03));
+  border: 1px solid var(--border-color, rgba(255, 255, 255, 0.08));
+  border-radius: var(--radius-lg, 10px);
+  flex-shrink: 0;
+}
+.plan-racks-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 6px;
+}
+.plan-racks-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--text-primary, #e5e7eb);
+}
+.plan-racks-tag {
+  font-size: 12px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  &.is-user {
+    color: #38bdf8;
+    background: rgba(56, 189, 248, 0.12);
+    border-color: rgba(56, 189, 248, 0.4);
+  }
+  &.is-preset {
+    color: #9ca3af;
+    background: rgba(156, 163, 175, 0.12);
+    border-color: rgba(156, 163, 175, 0.35);
+  }
+}
+.plan-racks-hint {
+  margin: 0 0 14px;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--text-secondary, #9ca3af);
+}
+.plan-racks-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 12px;
+}
+.plan-rack-card {
+  padding: 14px;
+  background: var(--bg-elevated, rgba(255, 255, 255, 0.04));
+  border: 1px solid var(--border-color, rgba(255, 255, 255, 0.08));
+  border-radius: var(--radius-md, 8px);
+  transition: transform var(--transition, 0.15s ease), box-shadow var(--transition, 0.15s ease);
+  &:hover {
+    transform: translateY(-2px);
+    box-shadow: var(--shadow-md, 0 6px 16px rgba(0, 0, 0, 0.25));
+  }
+}
+.plan-rack-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--border-color, rgba(255, 255, 255, 0.08));
+}
+.plan-rack-name {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text-primary, #e5e7eb);
+  overflow-wrap: anywhere;
+}
+.plan-rack-type {
+  flex: none;
+  font-size: 11px;
+  padding: 2px 8px;
+  border-radius: 4px;
+  color: #93c5fd;
+  background: rgba(59, 130, 246, 0.14);
+  &.t-ac { color: #fca5a5; background: rgba(239, 68, 68, 0.14); }
+  &.t-server { color: #93c5fd; background: rgba(59, 130, 246, 0.14); }
+  &.t-power { color: #fcd34d; background: rgba(245, 158, 11, 0.14); }
+  &.t-ups { color: #86efac; background: rgba(16, 185, 129, 0.14); }
+}
+.plan-rack-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 3px 0;
+  font-size: 13px;
+}
+.plan-rack-label {
+  flex: none;
+  color: var(--text-secondary, #9ca3af);
+}
+.plan-rack-val {
+  text-align: right;
+  color: var(--text-primary, #e5e7eb);
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+  &.st-fault { color: #f87171; }
+  &.st-warning { color: #fbbf24; }
+  &.st-normal { color: #34d399; }
 }
 
 </style>

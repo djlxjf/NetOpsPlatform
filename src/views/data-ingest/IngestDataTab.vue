@@ -136,7 +136,7 @@
             v-else-if="f.type === 'datetime'"
             v-model="form[f.key]"
             type="datetime"
-            value-format="YYYY-MM-DDTHH:mm:ss[Z]"
+            value-format="YYYY-MM-DDTHH:mm:ss"
             format="YYYY-MM-DD HH:mm"
             placeholder="选择时间"
             style="width:100%"
@@ -155,7 +155,7 @@
 <script setup>
 import { ref, reactive, computed, onMounted } from 'vue'
 import { useDataIngestStore } from '../../stores/dataIngest.js'
-import { INGEST_TYPES, STATUS_META, getOptionLabel } from '../../data/ingestConfig.js'
+import { INGEST_TYPES, STATUS_META } from '../../data/ingestConfig.js'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus, Download } from '@element-plus/icons-vue'
 
@@ -186,8 +186,6 @@ function badgeLabel(kind, row) {
   const val = row[kind] || row[kind.replace('_status', '')]
   const meta = STATUS_META[val]
   if (meta) return meta.label
-  // 尝试用 select 选项回显
-  const optKey = { alarm_level: 'alarm_level', status: 'status', sensor_status: 'status' }[kind]
   return val
 }
 
@@ -234,10 +232,17 @@ const rules = computed(() => {
   return r
 })
 
+// 生成本地时区的 YYYY-MM-DDTHH:mm:ss 字符串（不带 Z），与 datetime 选择器 value-format 一致，
+// 避免 new Date().toISOString() 产生的 UTC 字面量与手输的本地时间语义相反、造成 8 小时偏移
+function localDateTimeString(d = new Date()) {
+  const pad = n => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`
+}
+
 function buildDefaults() {
   const f = {}
   cfg.value.fields.forEach(field => {
-    if (field.defaultNow) f[field.key] = new Date().toISOString()
+    if (field.defaultNow) f[field.key] = localDateTimeString()
     else if (field.default !== undefined) f[field.key] = field.default
     else f[field.key] = field.type === 'number' ? null : ''
   })
@@ -277,10 +282,16 @@ function openEdit(row) {
 const form = reactive({})
 async function submit() {
   if (!formRef.value) return
-  await formRef.value.validate(async (valid) => {
-    if (!valid) return
-    const payload = {}
-    cfg.value.fields.forEach(f => { payload[f.key] = form[f.key] })
+  // 改用 Promise 形式校验：原 validate(async cb) 写法外层 await 收不到回调内 reject，
+  // 且回调内 store 调用无 try/catch，失败时成为未捕获异常
+  try {
+    await formRef.value.validate()
+  } catch {
+    return
+  }
+  const payload = {}
+  cfg.value.fields.forEach(f => { payload[f.key] = form[f.key] })
+  try {
     if (editingId.value) {
       await store.updateRecord(props.typeKey, editingId.value, payload)
       ElMessage.success('已更新')
@@ -290,7 +301,9 @@ async function submit() {
     }
     dialogVisible.value = false
     await load()
-  })
+  } catch (e) {
+    ElMessage.error('保存失败：' + (e?.message || e))
+  }
 }
 
 async function remove(row) {
@@ -299,7 +312,12 @@ async function remove(row) {
     await store.deleteRecord(props.typeKey, row.id)
     ElMessage.success('已删除')
     await load()
-  } catch (e) {}
+  } catch (e) {
+    // 用户主动取消（cancel/close）时静默忽略；其余视为真实错误
+    if (e !== 'cancel' && e !== 'close') {
+      ElMessage.error('删除失败：' + (e?.message || e))
+    }
+  }
 }
 
 function onSelectionChange(rows) {
@@ -311,7 +329,12 @@ async function batchRemove() {
     await store.deleteRecords(props.typeKey, selectedIds.value)
     ElMessage.success('已删除')
     await load()
-  } catch (e) {}
+  } catch (e) {
+    // 用户主动取消（cancel/close）时静默忽略；其余视为真实错误
+    if (e !== 'cancel' && e !== 'close') {
+      ElMessage.error('批量删除失败：' + (e?.message || e))
+    }
+  }
 }
 
 function exportCsv() {

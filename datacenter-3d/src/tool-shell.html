@@ -133,19 +133,7 @@
        显隐，默认全隐；路由由布局实时推导，增删/移动机柜后自动重建；全部轴对齐
        （横平竖直）、逐排对齐规整。显隐经 main.js _initDemoFx 的 data-fx 开关
        路由；「参数」按钮（bridge-config）打开 #bridge-panel 铺设参数面板。 -->
-  <div class="cmd-group" id="tb-bridge">
-    <span class="cmd-label">桥架</span>
-    <div class="seg">
-      <button data-fx="bridge-weak" title="弱电桥架：400mm 穿孔桥架 · 机柜排正上方 · 安装高度 3.4m · 与强电水平平行（默认关）">弱电</button>
-      <button data-fx="bridge-strong" title="强电桥架：300mm · 机柜排正上方 · 安装高度 3.4m · 主干自配电柜/UPS 引出、逐排 T 接至每台机柜上方（默认关）">强电</button>
-      <button data-fx="bridge-aux" title="配套桥架：接地干线 4.2m + 消防灭火剂管架 4.5m · 横穿机房（默认关）">配套</button>
-      <button data-fx="bridge-config" title="桥架铺设参数：铺设位置 / 布置走向 / 层数 / 高度 / 宽度 / 间距">参数</button>
-    </div>
-    <div class="seg">
-      <button data-fx="bridge-draw-weak" title="手绘弱电路由：进入后在 3D 场景左键点击地面或墙面落点，自动生成弱电桥架，转折处自动补直角弯头">手绘弱电</button>
-      <button data-fx="bridge-draw-strong" title="手绘强电路由：进入后在 3D 场景左键点击地面或墙面落点，自动生成强电桥架，转折处自动补直角弯头">手绘强电</button>
-    </div>
-  </div>
+  <!-- 桥架控制已移入「设备布置」菜单（#equip-tools 的「桥架布置」分组），避免 data-fx 重复导致状态不同步 -->
 
   <div class="cmd-group grow">
     <input id="search-input" type="text" placeholder="输入机柜编号定位，如 RK001" />
@@ -193,7 +181,7 @@
       <label class="field"><span>宽 Z</span><input id="dim-d" type="number" step="0.5" min="6" /><em>m</em></label>
       <label class="field"><span>高 Y</span><input id="dim-h" type="number" step="0.5" min="2.5" /><em>m</em></label>
     </div>
-    <div class="dock-hint">在俯视图中直接拖动房间边缘即可实时调整</div>
+    <div class="dock-hint">通过上方数值输入框修改机房长 / 宽 / 高（鼠标拖拽拉伸已禁用）</div>
   </div>
 </div>
 
@@ -472,17 +460,14 @@
       <button data-equip="ctrl" class="equip">灭火控制器</button>
       <button data-equip="cylinder" class="equip">七氟丙烷柜</button>
     </div>
-    <div class="equip-group" data-egroup="sec">
-      <div class="equip-group-t">安防</div>
-      <button data-equip="cam" class="equip">摄像机</button>
-      <button data-equip="reader" class="equip">门禁读卡器</button>
-      <button data-equip="intrusion" class="equip">入侵探测器</button>
-      <button data-equip="patrol" class="equip">巡查点</button>
-    </div>
-    <div class="equip-group" data-egroup="cab">
-      <div class="equip-group-t">综合布线</div>
-      <button data-equip="odf" class="equip">光纤配线架(ODF)</button>
-      <button data-equip="patch" class="equip">配线架/布线柜</button>
+    <div class="equip-group" data-egroup="bridge">
+      <div class="equip-group-t">桥架布置</div>
+      <button data-fx="bridge-weak" class="equip" title="弱电桥架：400mm 穿孔桥架 · 机柜排正上方 · 安装高度 3.4m · 与强电水平平行（默认关）">弱电桥架</button>
+      <button data-fx="bridge-strong" class="equip" title="强电桥架：300mm · 机柜排正上方 · 安装高度 3.4m · 主干自配电柜/UPS 引出、逐排 T 接至每台机柜上方（默认关）">强电桥架</button>
+      <button data-fx="bridge-aux" class="equip" title="配套桥架：接地干线 4.2m + 消防灭火剂管架 4.5m · 横穿机房（默认关）">配套桥架</button>
+      <button data-fx="bridge-config" class="equip" title="桥架铺设参数：铺设位置 / 布置走向 / 层数 / 高度 / 宽度 / 间距">桥架参数</button>
+      <button data-fx="bridge-draw-weak" class="equip" title="手绘弱电路由：进入后在 3D 场景左键点击地面或墙面落点，自动生成弱电桥架，转折处自动补直角弯头">手绘弱电</button>
+      <button data-fx="bridge-draw-strong" class="equip" title="手绘强电路由：进入后在 3D 场景左键点击地面或墙面落点，自动生成强电桥架，转折处自动补直角弯头">手绘强电</button>
     </div>
   </div>
   <div class="dock-split">

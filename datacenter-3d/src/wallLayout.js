@@ -14,8 +14,10 @@ export { validateOpening, validateWall, OPENING_MIN_SIZE, WINDOW_MIN_SILL, EPS }
 // 的数据流，解耦 3D 直连 IPC。注入后 savePlan/loadPlan 优先调用注入函数，否则回退
 // window.electronAPI / localStorage（保证独立运行工具模式仍可用，不删除该回退路径）。
 // 注入契约：ports = { savePlan(roomId, plan)=>Promise<boolean>,
-//                    loadPlan(roomId)=>Promise<object|null 归一化形态>,
-//                    getRackStatus?, onDcAlert? }
+//                    loadPlan(roomId)=>Promise<object|null 归一化形态> }
+// 注：实时告警联动（onDcAlert / getRackStatus）由宿主 DataCenterView 经
+// window.electronAPI 订阅后直接接入 dcApp.racks（setAlert/applyStatusMap），
+// 不经由本模块的 ports 注入，故此处契约不再声明这两个端口，避免误导维护。
 let _ports = null;
 export function bindPorts(ports) { _ports = ports || null; }
 
@@ -146,7 +148,7 @@ function lsLoad(roomId) {
  * @param {string|null} name 房间名（Electron 侧用于展示）
  * @returns {Promise<boolean>}
  */
-export async function savePlan(roomId = DEFAULT_ROOM_ID, dims, walls, racks = [], locked = false, name = null, seedVersion = 0, engineering = null) {
+export async function savePlan(roomId = DEFAULT_ROOM_ID, dims, walls, racks = [], locked = false, name = null, seedVersion = 0, engineering = null, userPlan = false) {
   const plan = {
     name: name || (roomId === DEFAULT_ROOM_ID ? '主机房' : roomId),
     dims, walls, racks, locked,
@@ -155,6 +157,9 @@ export async function savePlan(roomId = DEFAULT_ROOM_ID, dims, walls, racks = []
     // seedVersion：记录生成机房内容的 seedLayout 版本，用于识别「旧空房间存档」
     // 使代码更新后能自动重建（仅当 racks 为空时才重建，见 main.js _boot）
     seedVersion: Number(seedVersion) || 0,
+    // userPlan：true = 当前方案为用户在规划模式下的成果（非首次打开的预设展示机房）。
+    // 用于「进入规划清除预设 / 监控仅展示用户规划结果」的数据逻辑区分。
+    userPlan: !!userPlan,
   };
   // P1-1-B：优先使用宿主注入的保存端口（Vue 侧落库），失败再回退内置路径
   if (_ports && typeof _ports.savePlan === 'function') {
@@ -184,23 +189,24 @@ export async function savePlan(roomId = DEFAULT_ROOM_ID, dims, walls, racks = []
  * 导致刚摆好的布局丢失。此同步版本用于「最后一刻」的兜底落盘。
  * @returns {boolean} 是否写入成功
  */
-export function savePlanSync(roomId = DEFAULT_ROOM_ID, dims, walls, racks = [], locked = false, seedVersion = 0, engineering = null) {
+export function savePlanSync(roomId = DEFAULT_ROOM_ID, dims, walls, racks = [], locked = false, seedVersion = 0, engineering = null, userPlan = false) {
   return lsSave(roomId, {
     name: roomId === DEFAULT_ROOM_ID ? '主机房' : roomId,
     dims, walls, racks, locked,
     seedVersion: Number(seedVersion) || 0,
     ...(engineering ? { engineering } : {}),
+    userPlan: !!userPlan,
   });
 }
 
 // F5：保存防抖。连续编辑（拖拽/连续改参）时合并多次 savePlan 调用，
 // 仅在停止 500ms 后落盘一次，降低 IPC / SQLite 写入压力。
 let _saveTimer = null
-export function debouncedSave(roomId, dims, walls, racks, locked, name = null, seedVersion = 0, onDone = null, engineering = null) {
+export function debouncedSave(roomId, dims, walls, racks, locked, name = null, seedVersion = 0, onDone = null, engineering = null, userPlan = false) {
   if (_saveTimer) clearTimeout(_saveTimer)
   _saveTimer = setTimeout(async () => {
     _saveTimer = null
-    const ok = await savePlan(roomId, dims, walls, racks, locked, name, seedVersion, engineering)
+    const ok = await savePlan(roomId, dims, walls, racks, locked, name, seedVersion, engineering, userPlan)
     if (typeof onDone === 'function') onDone(ok)
   }, 500)
 }
@@ -227,6 +233,7 @@ function normalizeLoaded(d) {
     racks: d.racks,
     locked: !!d.locked,
     seedVersion: d.seedVersion,
+    userPlan: !!d.userPlan,
     ...(engineering ? { engineering } : {}),
   };
 }

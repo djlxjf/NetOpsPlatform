@@ -56,24 +56,7 @@
             </button>
           </div>
 
-          <!-- 桥架系统显隐（弱电 / 强电 / 配套三类一键切换，3D 层高 3.1 / 3.7 / 4.2-4.5m 分层展示） -->
-          <div class="dc-seg dc-bridge-seg" role="group" aria-label="桥架系统显示控制">
-            <button
-              v-for="bk in bridgeKinds"
-              :key="bk.key"
-              type="button"
-              class="dc-seg-btn"
-              :class="{ 'is-active': bridgeVis[bk.key] }"
-              :data-bridge="bk.key"
-              :aria-pressed="bridgeVis[bk.key]"
-              :disabled="!ready"
-              :title="bk.title"
-              @click="toggleBridge(bk.key)"
-            >
-              <i class="dc-dot" :class="`bridge-${bk.key}`" aria-hidden="true"></i>
-              <span>{{ bk.label }}</span>
-            </button>
-          </div>
+          <!-- 能力分组（视角 / 着色 / 游览 / 演示 / 功能）已迁至顶栏下方的独立全宽「能力栏」.dc-capbar，避免与品牌/检索争夺顶栏空间 -->
 
           <!-- 大屏检索：模糊匹配机柜编号/类型，下拉定位飞行 -->
           <div class="dc-search">
@@ -111,6 +94,130 @@
           </div>
         </div>
       </header>
+
+      <!-- 能力栏：视角 / 着色 / 游览 / 演示 / 功能（与机房规划同源，复用同一套 3D 引擎能力，
+           风格沿用 dc-seg；独立全宽一行，保证内容完整展示、单行不换行） -->
+      <div class="dc-capbar">
+        <div class="dc-cap">
+          <!-- 视角：相机预设机位 -->
+          <div class="dc-cap-grp">
+            <span class="dc-cap-label">视角</span>
+            <div class="dc-seg" role="group" aria-label="相机视角预设">
+              <button
+                v-for="p in viewPresets"
+                :key="p.key"
+                type="button"
+                class="dc-seg-btn"
+                :class="{ 'is-active': viewPreset === p.key }"
+                :aria-pressed="viewPreset === p.key"
+                :disabled="!ready"
+                @click="setView(p.key)"
+              ><span>{{ p.label }}</span></button>
+            </div>
+          </div>
+
+          <!-- 着色：机柜着色口径 -->
+          <div class="dc-cap-grp">
+            <span class="dc-cap-label">着色</span>
+            <div class="dc-seg" role="group" aria-label="机柜着色口径">
+              <button
+                v-for="c in colorModes"
+                :key="c.key"
+                type="button"
+                class="dc-seg-btn"
+                :class="{ 'is-active': colorMode === c.key }"
+                :aria-pressed="colorMode === c.key"
+                :disabled="!ready"
+                @click="setColorMode(c.key)"
+              ><span>{{ c.label }}</span></button>
+            </div>
+          </div>
+
+          <!-- 游览：环绕 / 自动巡检 -->
+          <div class="dc-cap-grp">
+            <span class="dc-cap-label">游览</span>
+            <div class="dc-seg" role="group" aria-label="场景游览方式">
+              <button
+                type="button"
+                class="dc-seg-btn"
+                :class="{ 'is-active': tourMode === 'orbit' }"
+                :aria-pressed="tourMode === 'orbit'"
+                :disabled="!ready"
+                @click="setTour('orbit')"
+              ><span>环绕</span></button>
+              <button
+                type="button"
+                class="dc-seg-btn"
+                :class="{ 'is-active': tourMode === 'patrol' }"
+                :aria-pressed="tourMode === 'patrol'"
+                :disabled="!ready"
+                @click="setTour('patrol')"
+              ><span>自动巡检</span></button>
+            </div>
+          </div>
+
+          <!-- 演示：可视化增强开关 + 场景叙事 -->
+          <div class="dc-cap-grp">
+            <span class="dc-cap-label">演示</span>
+            <div class="dc-seg" role="group" aria-label="可视化演示增强">
+              <button
+                v-for="f in demoFx"
+                :key="f.key"
+                type="button"
+                class="dc-seg-btn"
+                :class="{ 'is-active': f.key === 'theme' ? themeMode === 'light' : fxVis[f.key] }"
+                :aria-pressed="f.key === 'theme' ? themeMode === 'light' : !!fxVis[f.key]"
+                :disabled="!ready"
+                :title="f.title"
+                @click="toggleFx(f.key)"
+              ><span>{{ f.label }}</span></button>
+            </div>
+            <div class="dc-seg dc-scenario-seg" role="group" aria-label="场景叙事">
+              <button
+                v-for="s in scenarios"
+                :key="s.key"
+                type="button"
+                class="dc-seg-btn"
+                :class="{ 'is-active': scenario === s.key }"
+                :aria-pressed="scenario === s.key"
+                :disabled="!ready"
+                @click="setScenario(s.key)"
+              ><span>{{ s.label }}</span></button>
+            </div>
+          </div>
+
+          <!-- 功能：桥架显隐（复用既有 dc-bridge-seg，保留类名以兼容既有断言）+ 地板参数 -->
+          <div class="dc-cap-grp">
+            <span class="dc-cap-label">功能</span>
+            <div class="dc-seg dc-bridge-seg" role="group" aria-label="桥架系统显示控制">
+              <button
+                v-for="bk in bridgeKinds"
+                :key="bk.key"
+                type="button"
+                class="dc-seg-btn"
+                :class="{ 'is-active': bridgeVis[bk.key] }"
+                :data-bridge="bk.key"
+                :aria-pressed="bridgeVis[bk.key]"
+                :disabled="!ready"
+                :title="bk.title"
+                @click="toggleBridge(bk.key)"
+              >
+                <i class="dc-dot" :class="`bridge-${bk.key}`" aria-hidden="true"></i>
+                <span>{{ bk.label }}</span>
+              </button>
+            </div>
+            <button
+              type="button"
+              class="dc-seg-btn"
+              data-fn="floor"
+              :class="{ 'is-active': floorOpen }"
+              :aria-pressed="floorOpen"
+              :disabled="!ready"
+              @click="toggleFloor"
+            ><span>地板参数</span></button>
+          </div>
+        </div>
+      </div>
 
       <!-- 左侧统计列：关键指标（首屏可见）+ 容量与能耗 + 环境仪表 -->
       <aside class="dc-left" ref="dcLeftRef">
@@ -349,6 +456,55 @@
       </template>
     </el-dialog>
 
+    <!-- P6：机柜/设备实时指标面板（宿主 Vue 层渲染，不进 Shadow DOM）。
+         3D 工具只上抛机柜选中事件，此处展示该柜绑定资产的 CPU / 内存 / 温度 / 端口速率。 -->
+    <div v-if="dcMetricPanel.visible" class="dc-metric-panel" role="dialog" aria-label="设备实时指标">
+      <header class="dc-mp-head">
+        <div class="dc-mp-title-wrap">
+          <span class="dc-mp-tag">实时指标</span>
+          <strong class="dc-mp-name">{{ dcMetricPanel.deviceName }}</strong>
+          <small class="dc-mp-rack">{{ dcMetricPanel.rackId }} · {{ dcMetricPanel.deviceId }}</small>
+        </div>
+        <button type="button" class="dc-mp-close" aria-label="关闭实时指标面板" @click="closeMetricPanel">×</button>
+      </header>
+
+      <div v-if="dcMetricPanel.loading" class="dc-mp-hint">读取中…</div>
+      <div v-else-if="dcMetricPanel.error" class="dc-mp-hint is-warn">{{ dcMetricPanel.error }}</div>
+      <template v-else-if="dcMetricPanel.latest">
+        <div class="dc-mp-status" :class="dcMetricPanel.latest.status">
+          <i class="dc-dot" :class="dcMetricPanel.latest.status === 'critical' ? 'fault' : (dcMetricPanel.latest.status === 'warning' ? 'warning' : 'normal')" aria-hidden="true"></i>
+          {{ dcMetricPanel.latest.online === 0 ? '离线' : (dcMetricPanel.latest.status === 'critical' ? '严重' : dcMetricPanel.latest.status === 'warning' ? '预警' : '在线') }}
+          <small>{{ dcMetricPanel.latest.ts || '' }}</small>
+        </div>
+        <div class="dc-mp-kpis">
+          <div class="dc-mp-kpi"><span>CPU</span><b>{{ fmtPct(dcMetricPanel.latest.cpu_pct ?? dcMetricPanel.latest.cpuPct) }}</b></div>
+          <div class="dc-mp-kpi"><span>内存</span><b>{{ fmtPct(dcMetricPanel.latest.mem_pct ?? dcMetricPanel.latest.memPct) }}</b></div>
+          <div class="dc-mp-kpi"><span>温度</span><b>{{ fmtTemp(dcMetricPanel.latest.temp_c ?? dcMetricPanel.latest.tempC) }}</b></div>
+        </div>
+        <div v-if="dcMetricPanel.ports.length" class="dc-mp-ports">
+          <div class="dc-mp-subhead">端口速率（{{ dcMetricPanel.ports.length }}）</div>
+          <div class="dc-mp-port-scroll">
+            <table>
+              <thead><tr><th>端口</th><th>状态</th><th>入向</th><th>出向</th></tr></thead>
+              <tbody>
+                <tr v-for="p in dcMetricPanel.ports" :key="p.if_name || p.ifName">
+                  <td>{{ p.if_name || p.ifName || '—' }}</td>
+                  <td :class="(p.oper_status || p.operStatus) === 'up' ? 'is-up' : 'is-down'">{{ (p.oper_status || p.operStatus) === 'up' ? 'UP' : 'DOWN' }}</td>
+                  <td>{{ fmtRate(p.in_rate_bps ?? p.inRateBps) }}</td>
+                  <td>{{ fmtRate(p.out_rate_bps ?? p.outRateBps) }}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </template>
+      <div v-else class="dc-mp-hint">暂无实时指标数据</div>
+      <footer class="dc-mp-foot">
+        <button type="button" class="dc-mp-refresh" @click="loadMetricPanelData">刷新</button>
+        <span>数据来自桌面端采集引擎</span>
+      </footer>
+    </div>
+
     <!-- 漫游 / 巡检入口已按需求移除（原两按钮），3D 引擎仍保留 roam/patrol 底层能力 -->
   </div>
 </template>
@@ -363,8 +519,11 @@ import toolStyle from '../../../datacenter-3d/src/style.css?raw'
 import { initDatacenter, disposeDatacenter } from '../../../datacenter-3d/src/main.js'
 import RingGauge from './RingGauge.vue'
 import { useMonitoringStore } from '../../stores/monitoring.js'
+import { usePlanRackStore } from '../../stores/planRack.js'
 
 const monitoring = useMonitoringStore()
+// 机房规划机架同步 store：3D 规划成果（机柜名称 + 位置）经此桥接到「机柜管理」界面
+const planRackStore = usePlanRackStore()
 
 const hostRef = ref(null)
 let dcApp = null        // 3D 工具实例（非响应式，避免 Vue 代理 Three.js 对象）
@@ -474,6 +633,93 @@ function toggleBridge(kind) {
   bridge.setVisible(kind, v)
   bridgeVis.value = { ...bridgeVis.value, [kind]: v }
 }
+
+// ===== 数智机房大屏：机房规划能力迁移（视角 / 着色 / 游览 / 演示 / 功能） =====
+// 直接调用同一套 3D 引擎实例 dcApp 的同源能力，不在 Vue 侧重复实现；
+// 视觉风格沿用上方 dc-seg / dc-bridge-seg，保证与数智机房整体设计一致。
+const viewPresets = [
+  { key: 'panorama', label: '全景' },
+  { key: 'top', label: '俯视' },
+  { key: 'iso', label: '等距' },
+  { key: 'front', label: '正视' },
+]
+const colorModes = [
+  { key: 'status', label: '状态' },
+  { key: 'temperature', label: '温度' },
+  { key: 'density', label: '负载' },
+  { key: 'type', label: '类型' },
+]
+const demoFx = [
+  { key: 'airflow', label: '气流', title: '冷/热通道气流可视化' },
+  { key: 'heatmap', label: '热力', title: '地面温度热力图' },
+  { key: 'measure', label: '测距', title: '两点测距工具' },
+  { key: 'alerts', label: '告警', title: '故障/告警机柜顶部角标' },
+  { key: 'led', label: 'LED', title: '告警标牌呼吸闪烁' },
+  { key: 'theme', label: '主题', title: '暗/亮主题切换' },
+]
+const scenarios = [
+  { key: 'normal', label: '正常' },
+  { key: 'load', label: '高载' },
+  { key: 'fault', label: '故障' },
+]
+
+const viewPreset = ref('panorama')   // 场景默认加载于总览机位（home/panorama）
+const colorMode = ref('status')      // 引擎默认着色口径
+const tourMode = ref('orbit')        // 相机默认环绕（监控态另有值守人物自动巡逻，独立于相机路径）
+const fxVis = ref({ airflow: false, heatmap: false, measure: false, alerts: false, led: false })
+const themeMode = ref('dark')
+const scenario = ref('normal')
+const floorOpen = ref(false)
+
+// 视角：调用 CameraDirector 预设机位（随房间尺寸自适应 + 平滑过渡）
+function setView(key) {
+  if (!dcApp || !dcApp.director) return
+  const fn = dcApp.director[key]
+  if (typeof fn === 'function') { fn.call(dcApp.director); viewPreset.value = key }
+}
+// 着色：切换机柜着色口径（状态 / 温度 / 负载 / 类型）
+function setColorMode(key) {
+  if (!dcApp || !dcApp.racks || typeof dcApp.racks.setColorMode !== 'function') return
+  dcApp.racks.setColorMode(key)
+  colorMode.value = key
+}
+// 游览：环绕（停止相机路径巡检）/ 自动巡检（启动相机路径巡检）
+function setTour(mode) {
+  if (!dcApp || !dcApp.patrol) return
+  try {
+    if (mode === 'patrol') dcApp.patrol.start()
+    else dcApp.patrol.stop()
+    tourMode.value = mode
+  } catch (_) { /* 极端布局无安全巡检路径时静默 */ }
+}
+// 演示：可视化增强开关（气流/热力/测距/告警/LED）+ 主题切换
+function toggleFx(key) {
+  if (!dcApp || !dcApp._fx) return
+  if (key === 'theme') {
+    const next = themeMode.value === 'dark' ? 'light' : 'dark'
+    if (dcApp._fx.theme && typeof dcApp._fx.theme.apply === 'function') dcApp._fx.theme.apply(next)
+    themeMode.value = next
+    return
+  }
+  const fx = dcApp._fx[key]
+  if (!fx || typeof fx.setVisible !== 'function') return
+  const v = !fx.visible
+  fx.setVisible(v)
+  fxVis.value = { ...fxVis.value, [key]: v }
+}
+// 演示：场景叙事（正常 / 高载 / 故障）
+function setScenario(key) {
+  if (!dcApp || !dcApp._fx || !dcApp._fx.scenarios) return
+  dcApp._fx.scenarios.apply(key)
+  scenario.value = key
+}
+// 功能：静电地板铺设参数面板（plan 态编辑能力；监控态被 setInspectMode 关闭，此处可重新打开查看/微调）
+function toggleFloor() {
+  if (!dcApp || typeof dcApp.toggleFloorPanel !== 'function') return
+  const v = dcApp.toggleFloorPanel()
+  floorOpen.value = !!v
+}
+
 const filteredAlarms = computed(() => {
   if (statusFilter.value === 'all') return alarms.value
   const want = statusFilter.value === 'fault' ? 'critical' : statusFilter.value
@@ -576,6 +822,128 @@ const searchResults = ref([])
 const searchTouched = ref(false)
 let searchTimer = null
 let unsubscribeDcAlert = null
+
+// ===== P6：全网设备实时指标 → 3D 机房联动 =====
+// 复用既有 onRackSelect（3D 工具只上抛「机柜选中」，没有设备级点击事件）：
+// 选中机柜后，从该机柜 devices 清单里找资产态同步注入的 deviceId，
+// 拉 metrics-latest / metrics-ports 在宿主 Vue 层渲染实时面板（不进 Shadow DOM）。
+let unsubscribeMetricsUpdated = null
+let unsubscribeDeviceStatus = null
+let unsubscribeDcDevicesSynced = null
+const dcMetricPanel = reactive({
+  visible: false,
+  rackId: null,
+  deviceId: null,
+  deviceName: '',
+  latest: null,
+  ports: [],
+  error: '',
+  loading: false
+})
+let metricsThrottleTimer = null
+let metricsThrottlePending = null
+
+/** 把后端 { [device_id]: level } 映射到 3D 机柜并着色；兼容 {success,data} 信封与裸 map 两种返回 */
+function applyDeviceStatusMap(raw) {
+  if (!raw || !dcApp || !dcApp.racks || typeof dcApp.racks.applyStatusMap !== 'function') return
+  const byDevice = (raw && typeof raw === 'object' && 'data' in raw) ? raw.data : raw
+  if (!byDevice || typeof byDevice !== 'object') return
+  const byRack = {}
+  for (const [devId, level] of Object.entries(byDevice)) {
+    const rackId = resolveRackByDevice(devId)
+    if (!rackId) continue
+    // 同柜多设备取最严重级：critical > warning > normal
+    const lvl = level === 'critical' ? 'critical' : (level === 'warning' ? 'warning' : 'normal')
+    if (lvl === 'critical') byRack[rackId] = 'critical'
+    else if (lvl === 'warning' && byRack[rackId] !== 'critical') byRack[rackId] = 'warning'
+    else if (!byRack[rackId]) byRack[rackId] = 'normal'
+  }
+  if (Object.keys(byRack).length) dcApp.racks.applyStatusMap(byRack)
+}
+
+/** 拉取一次聚合状态并着色（初始化 / 事件推送时节流调用） */
+async function refreshRackStatus() {
+  const api = window.electronAPI
+  if (!api) return
+  try {
+    const raw = typeof api.getRackStatusCombined === 'function'
+      ? await api.getRackStatusCombined()
+      : await api.getRackStatus()
+    applyDeviceStatusMap(raw)
+  } catch (e) { /* 无后端数据时安全忽略 */ }
+}
+
+/** 800ms 节流：metrics-updated 高频推送不会打爆渲染层与 SQLite 查询 */
+function scheduleStatusRefresh() {
+  metricsThrottlePending = true
+  if (metricsThrottleTimer) return
+  metricsThrottleTimer = setTimeout(() => {
+    metricsThrottleTimer = null
+    if (metricsThrottlePending) { metricsThrottlePending = false; refreshRackStatus() }
+  }, 800)
+}
+
+/** 机柜选中 → 找该柜绑定的真实资产设备 → 打开实时指标面板 */
+async function openMetricPanelForRack(rackId) {
+  const api = window.electronAPI
+  if (!api || !rackId || !dcApp || !dcApp.racks) return
+  const rack = (dcApp.racks.racks || []).find((r) => r.id === rackId)
+  const bound = Array.isArray(rack && rack.devices)
+    ? rack.devices.filter((d) => d && (d.deviceId || d._assetSync))
+    : []
+  if (!bound.length) { dcMetricPanel.visible = false; return }
+  const target = bound[0]
+  const devId = target.deviceId || target.id
+  dcMetricPanel.rackId = rackId
+  dcMetricPanel.deviceId = devId
+  dcMetricPanel.deviceName = target.n || target.name || devId
+  dcMetricPanel.visible = true
+  dcMetricPanel.loading = true
+  dcMetricPanel.error = ''
+  await loadMetricPanelData()
+  dcMetricPanel.loading = false
+}
+
+async function loadMetricPanelData() {
+  const api = window.electronAPI
+  if (!api || !dcMetricPanel.deviceId) return
+  try {
+    const [latestRes, portsRes] = await Promise.all([
+      typeof api.metricsLatest === 'function' ? api.metricsLatest(dcMetricPanel.deviceId) : null,
+      typeof api.metricsPorts === 'function' ? api.metricsPorts(dcMetricPanel.deviceId) : null
+    ])
+    dcMetricPanel.latest = latestRes && latestRes.success ? latestRes.data : (latestRes && latestRes.data) || null
+    dcMetricPanel.ports = portsRes && portsRes.success && Array.isArray(portsRes.data) ? portsRes.data : []
+    if (!dcMetricPanel.latest) dcMetricPanel.error = '暂无该设备的实时指标，请先在「全网监控」启动采集引擎'
+  } catch (e) {
+    dcMetricPanel.error = '指标读取失败：' + (e && e.message ? e.message : e)
+  }
+}
+
+function closeMetricPanel() {
+  dcMetricPanel.visible = false
+  dcMetricPanel.latest = null
+  dcMetricPanel.ports = []
+  dcMetricPanel.error = ''
+}
+
+/** 速率自适应格式化（bps → Kbps/Mbps/Gbps） */
+function fmtRate(v) {
+  const n = Number(v)
+  if (!Number.isFinite(n)) return '—'
+  if (n >= 1e9) return (n / 1e9).toFixed(2) + ' Gbps'
+  if (n >= 1e6) return (n / 1e6).toFixed(2) + ' Mbps'
+  if (n >= 1e3) return (n / 1e3).toFixed(1) + ' Kbps'
+  return n.toFixed(0) + ' bps'
+}
+function fmtPct(v) {
+  const n = Number(v)
+  return Number.isFinite(n) ? n.toFixed(1) + '%' : '—'
+}
+function fmtTemp(v) {
+  const n = Number(v)
+  return Number.isFinite(n) ? n.toFixed(1) + ' ℃' : '—'
+}
 function runSearch() {
   searchTouched.value = true
   if (!dcApp || typeof dcApp.search !== 'function') { searchResults.value = []; return }
@@ -683,9 +1051,12 @@ function tick() {
   // 故此处除赋值外，主动 bump 一个响应式计数器以驱动重渲染。
   // 场景异步就绪前 racks.racks 可能尚未初始化，需做数组存在性判断，避免统计刷新抛 TypeError
   const rackList = dcApp?.racks?.racks
-  if (dcApp && dcApp.racks && typeof dcApp.racks.stats === 'function' && Array.isArray(rackList) && rackList.length > 0) {
+  if (dcApp && dcApp.racks && typeof dcApp.racks.stats === 'function' && Array.isArray(rackList)) {
+    // 场景已就绪：即使机房为空（rackList.length === 0）也必须置 true，
+    // 否则 ready = sceneReady && !booting 恒为 false，空态提示与「前往规划」引导按钮永远不可达
     sceneReady.value = true
-    const s = dcApp.racks.stats()
+    if (rackList.length > 0) {
+      const s = dcApp.racks.stats()
     dash.total = s.total
     dash.normal = s.normal
     dash.warning = s.warning
@@ -711,6 +1082,7 @@ function tick() {
     const liveRackIds = new Set(liveAlarms.value.map((a) => a.rackId))
     const sceneList = list.filter((a) => !liveRackIds.has(a.rackId))
     alarms.value = [...sceneList, ...liveAlarms.value]
+    }
   }
 
   // 动环指标：停止随机游走（审查 D-5 / #13）。原每秒 Math.random 抖动与机房无任何关联，
@@ -847,9 +1219,26 @@ function handleDcAlert(payload) {
 watch(selectedRackId, async (id) => {
   if (!id || !alarmListRef.value) return
   await nextTick()
-  const el = alarmListRef.value.querySelector(`.dc-alarm-item[data-rack="${id}"]`)
+  // id 来自用户可编辑的规划数据，直接拼接进选择器会抛 SyntaxError；用 CSS.escape 转义
+  let el = null
+  try {
+    el = alarmListRef.value.querySelector(`.dc-alarm-item[data-rack="${CSS.escape(String(id))}"]`)
+  } catch {
+    el = null
+  }
   if (el && typeof el.scrollIntoView === 'function') el.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
 })
+
+/**
+ * 把 3D 机房当前机架列表（含机柜名称 + 行列/坐标位置）同步进 planRackStore，
+ * 供「机柜管理」界面展示规划成果。
+ * source 标记：'user' = 用户规划布局；'preset' = 首次打开的预设展示机房。
+ */
+function syncPlanRacks() {
+  if (!dcApp || typeof dcApp.rackManagementList !== 'function') return
+  const src = dcApp._userPlan ? 'user' : 'preset'
+  planRackStore.setRacks(dcApp.rackManagementList(), src)
+}
 
 /**
  * 挂载 3D 引擎（可重试）。
@@ -908,9 +1297,19 @@ async function bootEngine() {
   }
 
   // T17：3D 场景选中机柜 → 同步到 2D 告警面板高亮（双向联动的 3D→2D 方向）
-  if (dcApp) dcApp.onRackSelect = (rackId) => { selectedRackId.value = rackId || null }
+  if (dcApp) dcApp.onRackSelect = (rackId) => {
+    selectedRackId.value = rackId || null
+    // P6：机柜选中即在宿主层弹出该柜绑定设备的实时指标面板；取消选中时收起
+    if (rackId) openMetricPanelForRack(rackId)
+    else closeMetricPanel()
+  }
   // 人物第一人称态变化 → 隐藏/恢复大屏面板（沉浸漫游，防止面板遮挡第一人称控件条）
   if (dcApp) dcApp.onFpsChange = (on) => { fpsImmersive.value = !!on }
+
+  // 规划成果变更（摆放/移动/删除机柜、改尺寸、清除预设）时，把机柜名称 + 位置同步到「机柜管理」界面
+  if (dcApp) dcApp.onPlanSync = () => syncPlanRacks()
+  // 场景就绪后先同步一次（覆盖进入监控态直接读预设、或从存档恢复用户规划的情形）
+  syncPlanRacks()
 
   // 依据当前路由进入对应模式：监控大屏（只读巡检态）或规划态（可编辑机房）
   applyMode(mode.value === 'plan')
@@ -941,21 +1340,33 @@ onMounted(async () => {
   if (window.electronAPI && typeof window.electronAPI.onDcAlert === 'function') {
     unsubscribeDcAlert = window.electronAPI.onDcAlert(handleDcAlert)
   }
-  // B1/F2：初始化时拉取后端聚合状态并应用到 3D 机柜。
-  // 后端告警按 device_id 聚合，复用 resolveRackByDevice 反查机柜后写入 3D 状态；无后端数据时安全跳过。
-  if (window.electronAPI && typeof window.electronAPI.getRackStatus === 'function') {
-    try {
-      const byDevice = await window.electronAPI.getRackStatus()
-      if (byDevice && dcApp && dcApp.racks && typeof dcApp.racks.applyStatusMap === 'function') {
-        const byRack = {}
-        for (const [devId, level] of Object.entries(byDevice)) {
-          const rackId = resolveRackByDevice(devId)
-          if (rackId) byRack[rackId] = level
-        }
-        if (Object.keys(byRack).length) dcApp.racks.applyStatusMap(byRack)
-      }
-    } catch (e) { /* 无后端聚合数据时可安全忽略 */ }
+  // B1/F2 + P6：初始化时拉取后端聚合状态并应用到 3D 机柜。
+  // 修复：原实现把 {success,data} 信封直接当 map 遍历（Object.entries 得到 success/data 两个键），
+  // 导致机柜着色从未生效。现统一经 applyDeviceStatusMap 解包 .data，并叠加实时指标状态。
+  await refreshRackStatus()
+
+  // P6：资产态 → 3D 规划态单向同步（把 devices.dc_rack_id 绑定写入 dc_racks.devices）
+  if (window.electronAPI && typeof window.electronAPI.dcSyncDevices === 'function') {
+    try { await window.electronAPI.dcSyncDevices() } catch (e) { /* 无后端时忽略 */ }
   }
+
+  // P6：订阅采集引擎事件，实时刷新柜级状态与打开的指标面板
+  if (window.electronAPI) {
+    const api = window.electronAPI
+    if (typeof api.onMetricsUpdated === 'function') {
+      unsubscribeMetricsUpdated = api.onMetricsUpdated(() => {
+        scheduleStatusRefresh()
+        if (dcMetricPanel.visible) loadMetricPanelData()
+      })
+    }
+    if (typeof api.onDeviceStatusChanged === 'function') {
+      unsubscribeDeviceStatus = api.onDeviceStatusChanged(() => scheduleStatusRefresh())
+    }
+    if (typeof api.onDcDevicesSynced === 'function') {
+      unsubscribeDcDevicesSynced = api.onDcDevicesSynced(() => scheduleStatusRefresh())
+    }
+  }
+
   // 数据接入实时桥：加载监测配置 → 立即刷新一次 → 按间隔轮询（仅监控态生效）
   await monitoring.loadConfig()
   await refreshIngestBridge()
@@ -970,6 +1381,20 @@ onBeforeUnmount(() => {
   window.removeEventListener('dc-info-vis', onDcInfoVis)
   // 退订实时告警广播（B2/F1），避免卸载后残留监听导致内存泄漏/空引用
   if (unsubscribeDcAlert) { try { unsubscribeDcAlert() } catch (e) { /* noop */ } unsubscribeDcAlert = null }
+  // P6：退订采集引擎事件 + 清节流定时器，避免卸载后回调打到已释放的 dcApp
+  for (const [name, fn] of [
+    ['unsubscribeMetricsUpdated', unsubscribeMetricsUpdated],
+    ['unsubscribeDeviceStatus', unsubscribeDeviceStatus],
+    ['unsubscribeDcDevicesSynced', unsubscribeDcDevicesSynced]
+  ]) {
+    if (typeof fn === 'function') { try { fn() } catch (e) { /* noop */ } }
+    if (name === 'unsubscribeMetricsUpdated') unsubscribeMetricsUpdated = null
+    if (name === 'unsubscribeDeviceStatus') unsubscribeDeviceStatus = null
+    if (name === 'unsubscribeDcDevicesSynced') unsubscribeDcDevicesSynced = null
+  }
+  if (metricsThrottleTimer) { clearTimeout(metricsThrottleTimer); metricsThrottleTimer = null }
+  metricsThrottlePending = false
+  closeMetricPanel()
   liveAlarms.value = []
   // 停渲染循环、解绑 window 监听、释放 WebGL 上下文与场景资源
   disposeDatacenter()
@@ -1017,9 +1442,10 @@ onBeforeUnmount(() => {
   display: grid;
   grid-template-columns: 0 var(--dc-left-w) 1fr var(--dc-right-w);
   /* minmax(0,1fr)：允许行高随视口收缩，配合左右列内部滚动，矮窗口不溢出 */
-  grid-template-rows: auto minmax(0, 1fr);
+  grid-template-rows: auto auto minmax(0, 1fr);
   grid-template-areas:
     'top  top  top  top'
+    'caps caps caps caps'
     'gap  left center right';
 }
 
@@ -1030,7 +1456,7 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   gap: var(--dc-gap) var(--dc-gap-md);
   min-height: 64px;
   padding: 10px 24px;
@@ -1065,8 +1491,10 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   gap: var(--dc-gap);
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   justify-content: flex-end;
+  flex: 1 1 auto;
+  min-width: 0;
 }
 
 /* ---------- 状态筛选（分段控件） ---------- */
@@ -1126,6 +1554,67 @@ onBeforeUnmount(() => {
   background: rgba(52, 211, 153, 0.16);
   border-color: rgba(52, 211, 153, 0.45);
   color: #6ee7b7;
+}
+
+/* ---------- 能力栏（顶栏下方独立全宽一行：视角 / 着色 / 游览 / 演示 / 功能） ---------- */
+.dc-brand { flex: none; }
+.dc-capbar {
+  grid-area: caps;
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: thin;
+  scrollbar-color: var(--dc-hairline) transparent;
+  min-height: 52px;
+  padding: 8px 12px;
+  gap: 10px;
+  background: linear-gradient(180deg, var(--dc-surface-strong), var(--dc-surface-soft));
+  border-bottom: 1px solid var(--dc-border);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+}
+.dc-capbar::-webkit-scrollbar { height: 6px; }
+.dc-capbar::-webkit-scrollbar-thumb { background: var(--dc-hairline); border-radius: 3px; }
+.dc-capbar::-webkit-scrollbar-track { background: transparent; }
+.dc-cap {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  flex: 0 0 auto;
+}
+.dc-cap-grp {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+  padding-left: 6px;
+  margin-left: 6px;
+  border-left: 1px solid var(--dc-hairline);
+}
+.dc-cap-grp:first-child {
+  padding-left: 0;
+  margin-left: 0;
+  border-left: 0;
+}
+.dc-cap-label {
+  color: var(--dc-text-faint);
+  font-size: var(--dc-fs-xs);
+  letter-spacing: 1px;
+  line-height: 1;
+  flex: 0 0 auto;
+  user-select: none;
+  white-space: nowrap;
+}
+/* 能力栏内部组件在保持 dc-seg 视觉一致的前提下适度收紧，确保单行完整展示 */
+.dc-capbar .dc-seg { gap: 1px; padding: 2px; }
+.dc-capbar .dc-seg-btn {
+  padding: 0 7px;
+  min-height: 28px;
+  gap: 5px;
+  font-size: var(--dc-fs-sm);
 }
 
 /* ---------- 大屏检索框 ---------- */
@@ -1541,5 +2030,73 @@ onBeforeUnmount(() => {
 @media (prefers-reduced-motion: reduce) {
   .dc-spinner { animation-duration: 2s; }
   .dc-dist-seg, .dc-bar-fill { transition: none; }
+}
+
+/* ===== P6：设备实时指标浮动面板（宿主层，位于叠加层之上但避开检查器 z-18） ===== */
+.dc-metric-panel {
+  position: absolute;
+  right: calc(var(--dc-right-w) + 18px);
+  bottom: 22px;
+  z-index: 12;
+  width: 322px;
+  max-height: min(62vh, 540px);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  border: 1px solid rgba(34, 211, 238, 0.28);
+  border-radius: 10px;
+  background: linear-gradient(160deg, rgba(11, 20, 38, 0.96), rgba(8, 14, 28, 0.96));
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  color: #dbeafe;
+  font-size: 12px;
+  pointer-events: auto;
+  overflow: hidden;
+}
+.dc-mp-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+.dc-mp-title-wrap { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.dc-mp-tag {
+  align-self: flex-start; padding: 1px 7px; border-radius: 4px;
+  background: rgba(34, 211, 238, 0.14); color: #67e8f9; font-size: 10px; letter-spacing: .04em;
+}
+.dc-mp-name { font-size: 14px; color: #f1f5f9; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dc-mp-rack { font-size: 10px; color: #7c8db0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dc-mp-close {
+  flex: none; width: 24px; height: 24px; line-height: 22px; border: 1px solid rgba(148,163,184,.25);
+  border-radius: 6px; background: transparent; color: #94a3b8; font-size: 17px; cursor: pointer;
+}
+.dc-mp-close:hover { color: #fff; border-color: rgba(34,211,238,.5); }
+.dc-mp-hint { padding: 14px 6px; color: #94a3b8; line-height: 1.6; }
+.dc-mp-hint.is-warn { color: #fbbf24; }
+.dc-mp-status { display: flex; align-items: center; gap: 7px; font-size: 12px; color: #cbd5e1; }
+.dc-mp-status small { margin-left: auto; font-size: 10px; color: #64748b; }
+.dc-mp-status.critical { color: #f87171; }
+.dc-mp-status.warning { color: #fbbf24; }
+.dc-mp-kpis { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.dc-mp-kpi {
+  display: flex; flex-direction: column; gap: 4px; padding: 9px 8px;
+  border: 1px solid rgba(148,163,184,.14); border-radius: 7px; background: rgba(255,255,255,.025);
+}
+.dc-mp-kpi span { font-size: 10px; color: #7c8db0; }
+.dc-mp-kpi b { font-size: 15px; color: #67e8f9; font-variant-numeric: tabular-nums; }
+.dc-mp-ports { display: flex; flex-direction: column; gap: 6px; min-height: 0; }
+.dc-mp-subhead { font-size: 11px; color: #94a3b8; }
+.dc-mp-port-scroll { min-height: 0; overflow-y: auto; }
+.dc-mp-ports table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.dc-mp-ports th {
+  position: sticky; top: 0; text-align: left; padding: 5px 6px; font-size: 10px;
+  color: #7c8db0; font-weight: 500; background: #0b1426; border-bottom: 1px solid rgba(148,163,184,.16);
+}
+.dc-mp-ports td { padding: 5px 6px; border-bottom: 1px solid rgba(148,163,184,.07); color: #cbd5e1; }
+.dc-mp-ports td.is-up { color: #4ade80; }
+.dc-mp-ports td.is-down { color: #94a3b8; }
+.dc-mp-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: #64748b; font-size: 10px; }
+.dc-mp-refresh {
+  padding: 4px 12px; border: 1px solid rgba(34,211,238,.35); border-radius: 5px;
+  background: rgba(34,211,238,.08); color: #67e8f9; cursor: pointer;
+}
+.dc-mp-refresh:hover { background: rgba(34,211,238,.18); }
+@media (max-width: 1100px) {
+  .dc-metric-panel { right: 14px; width: 290px; }
 }
 </style>

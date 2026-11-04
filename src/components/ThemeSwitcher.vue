@@ -67,7 +67,7 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { Brush, ArrowDown, Check } from '@element-plus/icons-vue'
 
 const currentTheme = ref('dark')
@@ -97,6 +97,12 @@ const currentPreviewColor = computed(() => {
   return color ? color.hex : '#22c55e'
 })
 
+// 系统主题变化监听（仅保留一个监听实例，避免反复切换 auto 时监听器无限累积）
+let systemThemeMql = null
+function handleSystemThemeChange() {
+  // 主题由 CSS 依据 data-theme="auto" 自动切换，此处无需额外操作
+}
+
 // 应用主题
 function applyTheme(theme) {
   const html = document.documentElement
@@ -106,17 +112,19 @@ function applyTheme(theme) {
   
   if (theme === 'auto') {
     // 跟随系统
-    const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches
     html.setAttribute('data-theme', 'auto')
-    
-    // 监听系统主题变化
-    window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', (e) => {
-      if (currentTheme.value === 'auto') {
-        // 主题会在 CSS 中自动切换
-      }
-    })
+    // 仅当尚未监听时才注册，避免每次切换 auto 都新增监听器（内存泄漏）
+    if (!systemThemeMql) {
+      systemThemeMql = window.matchMedia('(prefers-color-scheme: dark)')
+      systemThemeMql.addEventListener('change', handleSystemThemeChange)
+    }
   } else {
     html.setAttribute('data-theme', theme)
+    // 离开 auto 模式时移除监听，释放资源
+    if (systemThemeMql) {
+      systemThemeMql.removeEventListener('change', handleSystemThemeChange)
+      systemThemeMql = null
+    }
   }
   
   currentTheme.value = theme
@@ -166,6 +174,14 @@ onMounted(() => {
     applyCustomTheme()
   } else {
     applyTheme(savedTheme)
+  }
+})
+
+// 组件卸载时移除系统主题监听，避免监听器泄漏
+onUnmounted(() => {
+  if (systemThemeMql) {
+    systemThemeMql.removeEventListener('change', handleSystemThemeChange)
+    systemThemeMql = null
   }
 })
 </script>

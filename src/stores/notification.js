@@ -7,6 +7,16 @@ import { encryptSecret, decryptSecret } from '../utils/credentialCrypto'
 const CONFIG_DATA_TYPE = 'notificationConfig'
 const LOGS_DATA_TYPE = 'notificationLogs'
 
+// 转义 HTML 特殊字符，防止对外邮件正文被设备名等用户可控内容注入
+function escapeHtml(str) {
+  return String(str == null ? '' : str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
+}
+
 export const useNotificationStore = defineStore('notification', () => {
   // 状态 - 从数据库加载，失败则使用默认配置
   const notificationConfig = ref({
@@ -70,24 +80,30 @@ export const useNotificationStore = defineStore('notification', () => {
   const notificationLogs = ref([])
   const notificationRules = ref([])
   
-  // 初始化时从数据库加载（内存明文 / 落盘密文）
-  ;(async () => {
+  // 初始化时从数据库加载（内存明文 / 落盘密文）。
+  // 抽成可等待的 _configInit：persistConfig 先 await 它再落盘，避免模块级异步回填与视图/外部
+  // persistConfig 调用之间的竞态——否则回填未完成时 persistConfig 会用默认配置覆盖真实配置（c5.2 L482）。
+  const _configInit = (async () => {
     await loadFromDB(CONFIG_DATA_TYPE, notificationConfig)
     await loadFromDB(LOGS_DATA_TYPE, notificationLogs)
   // F-007：解密回明文内存（幂等：非 enc: 前缀原样返回）
+  // 修复：解密失败返回 null 时，不得用 null 覆盖原值——否则任何后续 persistConfig
+  // 会把真实密文加密为 null 落库，造成凭据被清空（c4#9）。仅在解密成功（非 null）时回写。
   if (notificationConfig.value?.email?.password) {
-    notificationConfig.value.email.password = await decryptSecret(notificationConfig.value.email.password)
+    const dec = await decryptSecret(notificationConfig.value.email.password)
+    if (dec !== null) notificationConfig.value.email.password = dec
   }
   for (const p of ['wechat', 'dingtalk']) {
     const w = notificationConfig.value?.webhook?.[p]
-    if (w?.secret) w.secret = await decryptSecret(w.secret)
+    if (w?.secret) { const dec = await decryptSecret(w.secret); if (dec !== null) w.secret = dec }
     // webhookUrl 内嵌 access_token/key（企业微信/钉钉），一并解密
-    if (w?.webhookUrl) w.webhookUrl = await decryptSecret(w.webhookUrl)
+    if (w?.webhookUrl) { const dec = await decryptSecret(w.webhookUrl); if (dec !== null) w.webhookUrl = dec }
   }
   })()
 
   // F-007：落盘加密副本（深拷贝避免污染内存明文），统一保存入口
   async function persistConfig() {
+    await _configInit // 确保初始加载/解密完成后再落盘，避免用默认值覆盖真实配置（c5.2 L482 竞态）
     const copy = JSON.parse(JSON.stringify(notificationConfig.value || {}))
     if (copy.email?.password) copy.email.password = await encryptSecret(copy.email.password)
     for (const p of ['wechat', 'dingtalk']) {
@@ -244,12 +260,28 @@ export const useNotificationStore = defineStore('notification', () => {
   async function sendNotification(level, device, message, alertType) {
     const config = notificationConfig.value
 
+    // 抑制窗口（维护窗口）：开启且在窗口内则不发送通知（c4#8 消费 suppression 配置）
+    if (config?.suppression?.enabled) {
+      const now = Date.now()
+      const suppressed = (config.suppression.maintenanceWindows || []).some(w => {
+        if (!w?.enabled) return false
+        const start = w.startTime ? new Date(w.startTime).getTime() : NaN
+        const end = w.endTime ? new Date(w.endTime).getTime() : NaN
+        if (isNaN(start) || isNaN(end)) return false
+        return now >= start && now <= end
+      })
+      if (suppressed) {
+        addLog('info', 'suppression', `处于维护窗口，抑制本次告警通知（${level} - ${device}）`)
+        return
+      }
+    }
+
     // 邮件渠道
     if (config.email.enabled && config.email.recipients.length) {
       try {
         const recipients = config.email.recipients
         const subject = `[告警] ${level} - ${device}`
-        const body = `<p>${message || ''}</p>`
+        const body = `<p>${escapeHtml(message)}</p>`
         if (window.electronAPI?.sendEmail) {
           const res = await window.electronAPI.sendEmail({
             to: recipients,
@@ -317,6 +349,22 @@ export const useNotificationStore = defineStore('notification', () => {
       } catch (err) {
         addLog('error', 'dingtalk', '钉钉通知发送失败: ' + (err?.message || err))
       }
+    }
+
+    // 短信渠道（sms）：当前版本尚未对接任何短信服务商，故无具体发送实现。
+    // 升级规则可能在 channels 中勾选了 'sms'——若静默忽略会导致告警“看似已配置短信却实际未发”。
+    // 这里显式检测并在未配置短信服务商时打印明确 warning + 写一条 warning 日志，安全跳过，避免静默丢失。
+    const escalationRules = config?.escalation?.rules || []
+    const smsSelectedRules = escalationRules.filter(
+      r => Array.isArray(r?.channels) && r.channels.includes('sms')
+    )
+    if (smsSelectedRules.length) {
+      console.warn(
+        '[notification] 短信(sms)渠道尚未实现：检测到 ' + smsSelectedRules.length +
+        ' 条升级规则勾选了短信，但当前未配置短信服务商，相关告警将通过其他已启用渠道发送（sms 已安全跳过，未静默丢失）。'
+      )
+      addLog('warning', 'sms',
+        `短信渠道尚未实现：检测到 ${smsSelectedRules.length} 条升级规则勾选了短信，已安全跳过（未配置短信服务商）`)
     }
   }
 

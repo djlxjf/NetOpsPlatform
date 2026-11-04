@@ -52,9 +52,18 @@ function normalizeRecoveryCode(code) {
 /** 生成一次性恢复码：XXXX-XXXX-XXXX-XXXX（明文只在注册成功时展示一次） */
 function generateRecoveryCode() {
   assertCryptoAvailable()
-  const buf = new Uint8Array(16)
-  crypto.getRandomValues(buf)
-  const chars = Array.from(buf).map(b => RECOVERY_ALPHABET[b % RECOVERY_ALPHABET.length])
+  // 6.6 安全发现：原实现 RECOVERY_ALPHABET[b % 31] 存在模偏差（256 % 31 = 8），
+  // 前 8 个字符概率约 +3%；改用拒绝采样消除偏差，保证每个字符等概率。
+  const len = RECOVERY_ALPHABET.length
+  const limit = 256 - (256 % len)
+  const chars = []
+  while (chars.length < 16) {
+    const b = new Uint8Array(1)
+    crypto.getRandomValues(b)
+    if (b[0] < limit) {
+      chars.push(RECOVERY_ALPHABET[b[0] % len])
+    }
+  }
   return [0, 1, 2, 3].map(i => chars.slice(i * 4, i * 4 + 4).join('')).join('-')
 }
 
@@ -198,6 +207,9 @@ export async function loginAccount(username, password) {
   if (!ok) {
     const accounts = await loadAccounts()
     const acct = accounts[key]
+    // 6.6 健壮性发现：findAccount 与本次 loadAccounts 之间存在并发删除竞态窗口，
+    // 若账户已被另一窗口注销清理，acct 为 undefined 会抛未捕获 TypeError；此处加防护。
+    if (!acct) return { success: false, message: '账号不存在，请重新登录' }
     acct.failedAttempts = (acct.failedAttempts || 0) + 1
     let message = '用户名或密码错误'
     if (acct.failedAttempts >= MAX_ATTEMPTS) {
@@ -215,6 +227,7 @@ export async function loginAccount(username, password) {
   // 登录成功：清空失败计数
   const accounts = await loadAccounts()
   const acct = accounts[key]
+  if (!acct) return { success: false, message: '账号不存在，请重新登录' }
   acct.failedAttempts = 0
   acct.lockUntil = 0
   acct.lastLogin = new Date().toISOString()
@@ -243,7 +256,9 @@ export async function resetPassword(username, answer, newPassword) {
   if (pwdErr) return { success: false, message: pwdErr }
 
   const found = await findAccount(username)
-  if (!found) return { success: false, message: '该用户名未注册' }
+  // 6.6 安全发现：原返回「该用户名未注册」与 loginAccount 的统一防枚举文案不一致，
+  // 可被用于探测已注册用户名；改为与登录一致的通用文案。
+  if (!found) return { success: false, message: '用户名或密码错误' }
   const { key, account } = found
 
   const locked = lockRemaining(account)
@@ -255,6 +270,9 @@ export async function resetPassword(username, answer, newPassword) {
   if (!ansOk) {
     const accounts = await loadAccounts()
     const acct = accounts[key]
+    // 6.6 健壮性发现：findAccount 与本次 loadAccounts 之间存在并发删除竞态窗口，
+    // 若账户已被另一窗口注销清理，acct 为 undefined 会抛未捕获 TypeError；此处加防护。
+    if (!acct) return { success: false, message: '账号不存在，请重新登录' }
     acct.failedAttempts = (acct.failedAttempts || 0) + 1
     let message = '安全问题答案错误'
     if (acct.failedAttempts >= MAX_ATTEMPTS) {
@@ -281,7 +299,9 @@ export async function resetPasswordWithRecovery(username, recoveryCode, newPassw
   if (pwdErr) return { success: false, message: pwdErr }
 
   const found = await findAccount(username)
-  if (!found) return { success: false, message: '该用户名未注册' }
+  // 6.6 安全发现：原返回「该用户名未注册」与 loginAccount 的统一防枚举文案不一致，
+  // 可被用于探测已注册用户名；改为与登录一致的通用文案。
+  if (!found) return { success: false, message: '用户名或密码错误' }
   const { key, account } = found
   // 注意：恢复码通道不受密码锁定限制（产品定案的逃生门）——
   // 恢复码熵约 80 bit，暴力枚举不可行；错误尝试仍会计入锁定
@@ -290,6 +310,9 @@ export async function resetPasswordWithRecovery(username, recoveryCode, newPassw
   if (!codeOk) {
     const accounts = await loadAccounts()
     const acct = accounts[key]
+    // 6.6 健壮性发现：findAccount 与本次 loadAccounts 之间存在并发删除竞态窗口，
+    // 若账户已被另一窗口注销清理，acct 为 undefined 会抛未捕获 TypeError；此处加防护。
+    if (!acct) return { success: false, message: '账号不存在，请重新登录' }
     acct.failedAttempts = (acct.failedAttempts || 0) + 1
     let message = '恢复码不正确'
     if (acct.failedAttempts >= MAX_ATTEMPTS) {
@@ -314,11 +337,35 @@ export async function changePassword(username, oldPassword, newPassword) {
 
   const found = await findAccount(username)
   if (!found) return { success: false, message: '账号不存在，请重新登录' }
+  const { key, account } = found
 
-  const ok = await verifySecret(oldPassword, found.account.password)
-  if (!ok) return { success: false, message: '当前密码错误' }
+  // 6.6 安全发现：原实现校验旧密码时不检查锁定、不计 failedAttempts，
+  // 登录态被借用时可无限次爆破旧密码；此处补齐锁定与计数逻辑。
+  const locked = lockRemaining(account)
+  if (locked > 0) {
+    return { success: false, message: `尝试次数过多，账号已锁定，请 ${formatLockTime(locked)} 后重试` }
+  }
 
-  return await doResetPassword(found.key, newPassword)
+  const ok = await verifySecret(oldPassword, account.password)
+  if (!ok) {
+    const accounts = await loadAccounts()
+    const acct = accounts[key]
+    if (!acct) return { success: false, message: '账号不存在，请重新登录' }
+    acct.failedAttempts = (acct.failedAttempts || 0) + 1
+    let message = '当前密码错误'
+    if (acct.failedAttempts >= MAX_ATTEMPTS) {
+      acct.lockUntil = Date.now() + LOCK_DURATION_MS
+      acct.failedAttempts = 0
+      message = `连续失败 ${MAX_ATTEMPTS} 次，账号已锁定 10 分钟`
+    } else {
+      message += `，剩余 ${MAX_ATTEMPTS - acct.failedAttempts} 次机会`
+    }
+    acct.updatedAt = new Date().toISOString()
+    await saveAccounts(accounts)
+    return { success: false, message }
+  }
+
+  return await doResetPassword(key, newPassword)
 }
 
 /** 重置密码的公共收尾（调用方已完成全部校验） */

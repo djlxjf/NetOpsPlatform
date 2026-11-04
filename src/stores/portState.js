@@ -10,6 +10,9 @@
 
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
+// 设备 store 定义在 index.js，此处按需导入；仅在运行时（函数体内）调用，
+// 不会在模块顶层触发，ESM 循环依赖下通过 live binding 安全解析。
+import { useDeviceStore } from './index.js'
 
 // 避免循环依赖，直接从 localStorage 获取当前用户名
 function getCurrentUsername() {
@@ -49,7 +52,13 @@ export const usePortStateStore = defineStore('portState', () => {
 
   // ==================== 核心数据 ====================
   // connections: 连接关系数组 { id, portA: { deviceId, portId, deviceName, portNum }, portB: {...}, cableType, createdAt }
-  const connections = ref(JSON.parse(localStorage.getItem(getStorageKey()) || '[]'))
+  let initialConnections = []
+  try {
+    initialConnections = JSON.parse(localStorage.getItem(getStorageKey()) || '[]')
+  } catch (e) {
+    initialConnections = []
+  }
+  const connections = ref(initialConnections)
 
   // 设备端口定义缓存 { deviceId: [{ id, portNumber, portType, name }] }
   const devicePortCache = ref({})
@@ -99,7 +108,12 @@ export const usePortStateStore = defineStore('portState', () => {
 
   // 获取端口的连接信息（对端设备、端口、线缆）
   function getPortConnection(deviceId, portId) {
-    const portKey = makePortId(deviceId, portId)
+    // 兼容调用方传入的是否已是完整端口ID（含 deviceId 前缀），避免二次拼接导致查找全部不命中
+    let shortPortId = portId
+    if (typeof portId === 'string' && deviceId && portId.startsWith(deviceId + '-')) {
+      shortPortId = portId.slice(deviceId.length + 1)
+    }
+    const portKey = makePortId(deviceId, shortPortId)
     const conn = connections.value.find(c =>
       c.portA.portId === portKey || c.portB.portId === portKey
     )

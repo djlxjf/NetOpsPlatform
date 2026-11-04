@@ -91,3 +91,7 @@ datacenter-3d/a6out.txt
 /eb_dir.config.json
 /eb_fixed3.config.json
 /eb_fixed4.config.json
+# 宣传片 / AI 视频素材 / 再分发字体（约 65MB 二进制，仓库体积 + 版权暴露，见清单 #24）
+generated-videos/
+# 多 IP 轮换 GitHub 推送器（含本机私有 IP 池，切勿入库；正式推送请改 SSH 或环境变量注入）
+/gp.sh

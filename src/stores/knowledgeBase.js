@@ -3065,6 +3065,15 @@ display acl 2000
     return articles.value.filter(a => a.isFavorite)
   })
 
+  // 由文章列表派生的分类集合（修复：原 return 引用了未定义的 categories 导致 ReferenceError）
+  const categories = computed(() => {
+    const set = new Set()
+    articles.value.forEach(a => {
+      if (a && a.category) set.add(a.category)
+    })
+    return Array.from(set)
+  })
+
   function getArticlesByCategory(category) {
     return articles.value.filter(a => a.category === category)
   }
@@ -3077,6 +3086,7 @@ display acl 2000
     const newArticle = {
       id: Date.now().toString(),
       ...article,
+      tags: Array.isArray(article?.tags) ? article.tags : [],
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
       viewCount: 0,
@@ -3125,23 +3135,23 @@ display acl 2000
 
   function searchArticles(query) {
     const lowerQuery = query.toLowerCase()
-    return articles.value.filter(a => 
+    return articles.value.filter(a =>
       a.title.toLowerCase().includes(lowerQuery) ||
       a.content.toLowerCase().includes(lowerQuery) ||
-      a.tags.some(t => t.toLowerCase().includes(lowerQuery))
+      (a.tags || []).some(t => t.toLowerCase().includes(lowerQuery))
     )
   }
 
   const allTags = computed(() => {
     const tags = new Set()
     articles.value.forEach(article => {
-      article.tags.forEach(tag => tags.add(tag))
+      (article.tags || []).forEach(tag => tags.add(tag))
     })
     return Array.from(tags)
   })
 
   function getArticlesByTag(tag) {
-    return articles.value.filter(a => a.tags.includes(tag))
+    return articles.value.filter(a => (a.tags || []).includes(tag))
   }
 
   return {

@@ -181,6 +181,7 @@ const projectName = computed(() => {
 const navItems = computed(() => [
   { path: '/dashboard', label: '数智机房', icon: 'Monitor', badge: alertStore.unreadCount > 0 ? alertStore.unreadCount : null },
   { path: '/devices', label: '设备管理', icon: 'Cpu' },
+  { path: '/monitor-center', label: '全网监控', icon: 'TrendCharts' },
   { path: '/cabinets', label: '机柜管理', icon: 'Box' },
   { path: '/datacenter', label: '机房规划', icon: 'Grid' },
   { path: '/topology', label: '网络拓扑', icon: 'Share' },
@@ -219,18 +220,20 @@ onMounted(() => {
       try {
         const result = await window.electronAPI?.loadUserData(username)
         if (result?.success && result.data) {
-          // 从备份文件加载数据到 localStorage
+          // 从备份文件加载数据到 localStorage（先做结构校验，避免损坏/不兼容数据破坏运行时状态）
           const { devices, cabinets, deviceLibCustom } = result.data
+          const safeArray = (v) => Array.isArray(v)
+          const safeObject = (v) => v && typeof v === 'object' && !Array.isArray(v)
 
-          if (devices) {
+          if (safeArray(devices)) {
             deviceStore.devices = devices
             localStorage.setItem(`netops_devices_${username}`, JSON.stringify(devices))
           }
-          if (cabinets) {
+          if (safeArray(cabinets)) {
             cabinetStore.cabinets = cabinets
             localStorage.setItem(`netops_cabinets_${username}`, JSON.stringify(cabinets))
           }
-          if (deviceLibCustom) {
+          if (safeObject(deviceLibCustom)) {
             localStorage.setItem(`netops_device_lib_custom`, JSON.stringify(deviceLibCustom))
           }
 
@@ -265,10 +268,12 @@ function checkMaximized() {
 async function handleBeforeClose() {
   try {
     await saveAllData()
+    // 保存成功才放行关窗
     window.electronAPI?.confirmClose(true)
   } catch (err) {
-    logger.error('自动保存失败:', err)
-    window.electronAPI?.confirmClose(true)
+    // 保存失败（磁盘满/路径被拒/IPC 异常）绝不可放行，否则静默丢失用户数据
+    logger.error('自动保存失败，阻止关窗:', err)
+    window.electronAPI?.confirmClose(false)
   }
 }
 
@@ -290,17 +295,21 @@ async function saveAllData() {
     const fileName = `netops_backup_${dayjs().format('YYYYMMDD_HHmmss')}.json`
 
     // 保存备份文件
-    await window.electronAPI?.saveBackupFile({
+    const backupRes = await window.electronAPI?.saveBackupFile({
       content,
       subDir: username,
       fileName
     })
+    // 主进程失败时不抛异常、仅返回 {success:false, error}，需显式判定
+    if (!backupRes?.success) {
+      throw new Error(backupRes?.error || '备份文件写入失败')
+    }
 
     // 2. 使用专用 API 保存用户数据（文件系统）
     // 获取自定义设备库型号
     const customModels = deviceLibStore.models.filter(m => m.isCustom)
 
-    await window.electronAPI?.saveUserData({
+    const userRes = await window.electronAPI?.saveUserData({
       username,
       data: {
         devices: deviceStore.devices,
@@ -308,11 +317,16 @@ async function saveAllData() {
         deviceLibCustom: customModels
       }
     })
+    if (!userRes?.success) {
+      throw new Error(userRes?.error || '用户数据保存失败')
+    }
 
     ElMessage.success('数据已自动备份')
   } catch (err) {
     logger.error('保存数据失败:', err)
     ElMessage.error('备份失败: ' + err.message)
+    // 向上抛出，交由 handleBeforeClose 在关窗流程中拦截（确认关闭置 false），避免静默丢数据
+    throw err
   }
 }
 
@@ -352,8 +366,8 @@ async function handleExport() {
       '管理VLAN': d.managementVlan || '',
       '登录方式': d.loginMethod || '',
       '用户名': d.username || '',
-      '密码': '', // 安全审计 C-001：全局导出不再包含明文密码，防止凭据泄露,
-      'SNMP社区': d.snmpCommunity || '',
+      '密码': '', // 安全审计 C-001：全局导出不再包含明文密码，防止凭据泄露
+      'SNMP社区': d.snmpCommunity ? '******' : '', // SNMPv1/v2c 社区串等同设备读写凭据，导出脱敏
       '端口数': d.ethernetPorts || '',
       '上传时间': d.createdAt || ''
     }))
@@ -373,9 +387,15 @@ async function handleExport() {
     const portConnsData = portStateStore.connections.map(c => ({
       '连接ID': c.id || '',
       'A设备': c.portA?.deviceName || '',
+      'A设备ID': c.portA?.deviceId || '',
       'A端口': c.portA?.portId || '',
+      'A端口号': c.portA?.portNum ?? '',
+      'A端口类型': c.portA?.portType || '',
       'B设备': c.portB?.deviceName || '',
+      'B设备ID': c.portB?.deviceId || '',
       'B端口': c.portB?.portId || '',
+      'B端口号': c.portB?.portNum ?? '',
+      'B端口类型': c.portB?.portType || '',
       '线缆类型': c.cableType || '',
       '创建时间': c.createdAt || ''
     }))
@@ -454,7 +474,8 @@ async function onFileSelected(e) {
         username: row['用户名'] || '',
         password: row['密码'] || '', // 密码字段保留在对象中；敏感字段加密统一收敛在 importDevices 内
         sshPass: row['密码'] || '', // 兼容旧导出格式；由 importDevices 内的 encryptDeviceSecrets 统一加密
-        snmpCommunity: row['SNMP社区'] || '',
+        // 跳过导出脱敏占位值 '******'，避免把字面量写成真实 SNMP 社区串（数据损坏回归 c6#1）
+        snmpCommunity: (row['SNMP社区'] && row['SNMP社区'] !== '******') ? row['SNMP社区'] : '',
         ethernetPorts: row['端口数'] || 0,
         createdAt: new Date().toISOString()
       }))
@@ -500,11 +521,17 @@ async function onFileSelected(e) {
         id: row['连接ID'] || '',
         portA: {
           deviceName: row['A设备'] || '',
-          portId: row['A端口'] || ''
+          deviceId: row['A设备ID'] || '',
+          portId: row['A端口'] || '',
+          portNum: row['A端口号'] ?? '',
+          portType: row['A端口类型'] || ''
         },
         portB: {
           deviceName: row['B设备'] || '',
-          portId: row['B端口'] || ''
+          deviceId: row['B设备ID'] || '',
+          portId: row['B端口'] || '',
+          portNum: row['B端口号'] ?? '',
+          portType: row['B端口类型'] || ''
         },
         cableType: row['线缆类型'] || '',
         createdAt: row['创建时间'] || new Date().toISOString()

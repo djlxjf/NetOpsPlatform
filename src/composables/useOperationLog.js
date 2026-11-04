@@ -155,12 +155,14 @@ export function getFilteredLogs(filters = {}) {
   }
 
   if (filters.startDate) {
-    const start = new Date(filters.startDate).getTime()
+    // 以本地零点为起点，避免 'YYYY-MM-DD' 被按 UTC 解析导致东八区日期筛选系统性偏移 8 小时
+    const start = new Date(filters.startDate + 'T00:00:00').getTime()
     result = result.filter(log => new Date(log.timestamp).getTime() >= start)
   }
 
   if (filters.endDate) {
-    const end = new Date(filters.endDate).getTime() + 86400000 - 1 // 包含整天
+    // 以本地 23:59:59.999 为终点，覆盖整天
+    const end = new Date(filters.endDate + 'T23:59:59.999').getTime()
     result = result.filter(log => new Date(log.timestamp).getTime() <= end)
   }
 

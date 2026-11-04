@@ -56,9 +56,15 @@ async function prefGet(key) {
 async function prefSet(key, value) {
   const P = Preferences();
   if (P) {
-    try { await P.set({ key, value }); return; } catch (e) {}
+    try {
+      if (value === null || value === undefined) await P.remove({ key });
+      else await P.set({ key, value });
+      return;
+    } catch (e) {}
   }
-  localStorage.setItem(key, value);
+  // 降级到 localStorage：null/undefined 视为清除键，避免写入字符串 "null"
+  if (value === null || value === undefined) localStorage.removeItem(key);
+  else localStorage.setItem(key, value);
 }
 
 // ---------------------- 辅助函数 ----------------------
@@ -171,9 +177,8 @@ const electronPolyfill = {
 
   async dbSaveUserData(username, dataType, data) {
     // 3 参签名 + dataType 路由，镜像 main.js db-save-user-data。
-    // 差异点：main.js 对未知 dataType 静默丢弃，polyfill 选择直接落盘——
-    // 降级环境下丢弃数据永远比保留更糟（portConnections/topologyLayout
-    // 即属 main.js 不处理、但 store 侧仍在调用的类型）。
+    // 注：main.js（L1232-1252）现已支持通用桶落盘（含 portConnections/topologyLayout
+    // 等类型），与 polyfill 行为一致；降级环境下保留数据优于丢弃。
     const obj = readUserData(username);
     if (dataType === 'topologyNodes') {
       if (!obj.topology) obj.topology = { nodes: [], edges: [] };
@@ -211,7 +216,7 @@ const electronPolyfill = {
   },
 
   async dbFlush() {
-    return true;
+    return { success: true };
   },
 
   // ========== 窗口管理（移动端 no-op）==========
@@ -413,7 +418,11 @@ const electronPolyfill = {
         const list = readJSON(key) || [];
         const idx = list.findIndex(a => a.id === id);
         if (idx >= 0) {
-          list[idx] = { ...list[idx], status, resolvedBy, resolutionNote };
+          const patch = { ...list[idx] };
+          if (status !== undefined) patch.status = status;
+          if (resolvedBy !== undefined) patch.resolvedBy = resolvedBy;
+          if (resolutionNote !== undefined) patch.resolutionNote = resolutionNote;
+          list[idx] = patch;
           writeJSON(key, list);
         }
         return { success: true };
@@ -558,6 +567,7 @@ const electronPolyfill = {
   dbDeviceCreate: (device) => electronPolyfill.invoke('db-device-create', device),
   dbDeviceUpdate: (id, updates) => electronPolyfill.invoke('db-device-update', { id, updates }),
   dbDeviceDelete: (id) => electronPolyfill.invoke('db-device-delete', id),
+  dbDeviceDeleteByProject: (projectId) => electronPolyfill.invoke('db-device-delete-by-project', projectId),
   dbDeviceFindById: (id) => electronPolyfill.invoke('db-device-find-by-id', id),
   dbDeviceUpdateStatus: (id, status) => electronPolyfill.invoke('db-device-update-status', { id, status }),
   dbDeviceGetStats: () => electronPolyfill.invoke('db-device-get-stats'),

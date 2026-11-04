@@ -84,8 +84,8 @@ class ConfigDAO {
     const stmt = database.prepare(`
       DELETE FROM configs WHERE user_id = ?
     `)
-    
-    return result
+    const info = stmt.run(userId)
+    return { deleted: info.changes }
   }
 }
 

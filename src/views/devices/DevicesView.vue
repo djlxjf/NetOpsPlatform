@@ -883,9 +883,15 @@ async function applyDeviceFocus() {
   focusedDeviceId.value = id
   await nextTick()
   await nextTick()
-  const el =
-    document.querySelector(`[data-device-id="${id}"]`) ||
-    document.querySelector('.device-card--focused')
+  // 外部可控的 id（route.query.focus）直接拼接进选择器会导致 DOMException；用 CSS.escape 转义并捕获异常
+  let el = null
+  try {
+    const safeId = Array.isArray(id) ? id[0] : id
+    el = document.querySelector(`[data-device-id="${CSS.escape(String(safeId))}"]`) ||
+      document.querySelector('.device-card--focused')
+  } catch {
+    el = null
+  }
   el?.scrollIntoView({ behavior: 'smooth', block: 'center' })
   if (focusTimer) clearTimeout(focusTimer)
   focusTimer = setTimeout(() => { focusedDeviceId.value = null }, 3000)
@@ -1678,13 +1684,19 @@ async function connectDevice(device) {
     return
   }
 
-  const ip = device.ip || device.ipAddress
-  if (!ip || String(ip).trim() === '') {
+  const ip = String(device.ip || device.ipAddress || '').trim()
+  if (!ip) {
     ElMessage.warning('设备IP地址无效')
     return
   }
-
-  const protocol = device.webProtocol || 'http'
+  // 安全审计 #18：connectDevice 由 device.ip 直接拼接 protocol://ip:port 经 openWebview 打开。
+  // 此处强制仅允许合法 IPv4，避免把内置浏览器导向任意主机（收敛钓鱼面；协议层白名单由主进程兜底）
+  if (!ipv4Regex.test(ip)) {
+    ElMessage.warning('设备IP地址格式不合法，已阻止打开')
+    return
+  }
+  // 限制协议仅 http/https，屏蔽 file://、javascript: 等危险 scheme
+  const protocol = device.webProtocol === 'https' ? 'https' : 'http'
   const port = device.port
   // 如果没有输入端口或端口为空，直接使用IP地址不带端口
   let url
@@ -1754,7 +1766,9 @@ async function openSSHTerminal(device) {
         sshPort: device.sshPort,
         sshUser: device.sshUser,
         sshPass: decryptedPass,
-        sshTimeout: device.sshTimeout
+        sshTimeout: device.sshTimeout,
+        // 主进程 sshConnect 已支持 privateKey，将表单的私钥路径透传，恢复私钥认证能力
+        privateKey: device.sshKey
       }
     })
 
@@ -2094,18 +2108,42 @@ async function confirmImport() {
     return
   }
 
+  // 安全审计：导入的 ip / webProtocol 未做白名单校验，曾在 openWebview 中被拼接进 URL。
+  // 在此单一入口强制 IPv4 校验并限制协议为 http/https，防止恶意清单将内置浏览器导向任意地址。
+  const sanitized = []
+  const skipped = []
+  for (const d of dataToImport) {
+    const ip = String(d.ip || d.ipAddress || '').trim()
+    if (!ipv4Regex.test(ip)) {
+      skipped.push(d.name || ip || '(未知)')
+      continue
+    }
+    sanitized.push({
+      ...d,
+      ip,
+      webProtocol: d.webProtocol === 'https' ? 'https' : 'http'
+    })
+  }
+  if (skipped.length) {
+    ElMessage.warning(`已跳过 ${skipped.length} 条 IP 格式不合法的记录：${skipped.slice(0, 3).join('、')}${skipped.length > 3 ? ' 等' : ''}`)
+  }
+  if (sanitized.length === 0) {
+    ElMessage.warning('没有可导入的数据')
+    return
+  }
+
   try {
-    await ElMessageBox.confirm(`将导入 ${dataToImport.length} 台设备，已有设备不会被覆盖`, '确认导入', {
+    await ElMessageBox.confirm(`将导入 ${sanitized.length} 台设备，已有设备不会被覆盖`, '确认导入', {
       type: 'info',
       confirmButtonText: '确认导入',
       cancelButtonText: '取消'
     })
     // 安全审计 F-007：导入的密码为明文（Excel/JSON），入库前加密
-    const encryptedList = await Promise.all(dataToImport.map(d => encryptDeviceSecrets(d)))
+    const encryptedList = await Promise.all(sanitized.map(d => encryptDeviceSecrets(d)))
     await deviceStore.importDevices(encryptedList)
     importDialogVisible.value = false
-    ElMessage.success(`成功导入 ${dataToImport.length} 台设备`)
-    addLog({ type: LogType.DEVICE_IMPORT, detail: `导入设备：${dataToImport.length}台`, result: LogResult.SUCCESS })
+    ElMessage.success(`成功导入 ${sanitized.length} 台设备`)
+    addLog({ type: LogType.DEVICE_IMPORT, detail: `导入设备：${sanitized.length}台`, result: LogResult.SUCCESS })
   } catch {}
 }
 
@@ -2795,6 +2833,7 @@ function importFromLib() {
   if (models.length === 0) return
 
   const devices = models.map(model => ({
+    id: 'dev_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 8),
     name: model.name,
     ip: '',
     vendor: model.vendor,
@@ -2833,39 +2872,8 @@ const scanResults = ref([])
 // ============ 设备状态检测 ============
 // 注：后台 ping 检测已统一由 useDeviceStatus composable 管理，此处仅保留手动刷新入口
 
-// Web fallback ping（当 Electron API 不可用时使用）
-// 注意：Web 环境仅通过 HTTP 端口探测判断可达性，无法等价于真实 ICMP ping，结果仅供参考
-async function webPing(ip) {
-  try {
-    const controller = new AbortController()
-    const timer = setTimeout(() => controller.abort(), 2000)
-    // 尝试访问设备的常见端口
-    await fetch(`http://${ip}:80`, { method: 'HEAD', mode: 'no-cors', signal: controller.signal })
-    clearTimeout(timer)
-    // Web 环境探测结果不可靠，仅供参考
-    return true
-  } catch {
-    try {
-      const controller = new AbortController()
-      const timer = setTimeout(() => controller.abort(), 2000)
-      await fetch(`http://${ip}:443`, { method: 'HEAD', mode: 'no-cors', signal: controller.signal })
-      clearTimeout(timer)
-      // Web 环境探测结果不可靠，仅供参考
-      return true
-    } catch {
-      try {
-        const controller = new AbortController()
-        const timer = setTimeout(() => controller.abort(), 2000)
-        await fetch(`http://${ip}:22`, { method: 'HEAD', mode: 'no-cors', signal: controller.signal })
-        clearTimeout(timer)
-        // Web 环境探测结果不可靠，仅供参考
-        return true
-      } catch {
-        return false
-      }
-    }
-  }
-}
+// Web fallback ping 已由 composables/useDeviceStatus.js 的 webFallbackPing 统一承担，
+// 此处不再保留重复实现（避免维护噪音与潜在误导）
 
 // 手动刷新所有设备在线状态（调用全局 composable）
 async function refreshDeviceStatus() {
@@ -2923,6 +2931,7 @@ async function handleStartScan(options = {}) {
 // 将扫描到的设备导入到设备列表（只导入当前对话框中显示的网络设备）
 function importScanResults() {
   const devices = scanResults.value.filter(d => isNetworkDevice(d)).map(d => ({
+    id: 'dev_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 8),
     name: d.name || `${d.vendor || '未知'} ${d.model || '设备'}`,
     ip: d.ip,
     vendor: d.vendor || '未知',

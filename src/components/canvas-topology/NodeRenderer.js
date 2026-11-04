@@ -95,29 +95,6 @@ export class NodeRenderer {
     // 鼠标悬停的视觉反馈由光标样式（move）提供
   }
 
-  /** 渲染端口标记 */
-  _renderPortDots(ctx, node) {
-    const { x, y, width = 120, height = 120, ports = [] } = node
-    if (!ports || ports.length === 0) return
-
-    const dotR = NOC_THEME.portRadius
-    const positions = [
-      { dx: width / 2, dy: 0 },        // 上
-      { dx: width, dy: height / 2 },    // 右
-      { dx: width / 2, dy: height },    // 下
-      { dx: 0, dy: height / 2 }         // 左
-    ]
-
-    const count = Math.min(ports.length, 4)
-    for (let i = 0; i < count; i++) {
-      const pos = positions[i]
-      ctx.beginPath()
-      ctx.arc(x + pos.dx, y + pos.dy, dotR, 0, Math.PI * 2)
-      ctx.fillStyle = '#22d3ee'
-      ctx.fill()
-    }
-  }
-
   /** 绘制圆角矩形 */
   _roundRect(ctx, x, y, w, h, r) {
     ctx.beginPath()

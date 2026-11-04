@@ -87,7 +87,11 @@ const api = {
   },
 
   // 关闭确认
-  onBeforeClose: (callback) => ipcRenderer.on('before-close', callback),
+  onBeforeClose: (callback) => {
+    ipcRenderer.on('before-close', callback)
+    // 返回退订函数，避免 App.vue 与 AppLayout.vue 等多处订阅叠加、回执重复触发
+    return () => ipcRenderer.removeListener('before-close', callback)
+  },
   confirmClose: (shouldClose) => ipcRenderer.send('confirm-close', shouldClose),
 
   // 账户数据持久化
@@ -185,6 +189,7 @@ const api = {
   dbDeviceCreate: (device) => ipcRenderer.invoke('db-device-create', device),
   dbDeviceUpdate: (id, updates) => ipcRenderer.invoke('db-device-update', { id, updates }),
   dbDeviceDelete: (id) => ipcRenderer.invoke('db-device-delete', id),
+  dbDeviceDeleteByProject: (projectId) => ipcRenderer.invoke('db-device-delete-by-project', projectId),
   dbDeviceFindById: (id) => ipcRenderer.invoke('db-device-find-by-id', id),
   dbDeviceFindAll: (filters) => ipcRenderer.invoke('db-device-find-all', filters),
   dbDeviceUpdateStatus: (id, status) => ipcRenderer.invoke('db-device-update-status', { id, status }),
@@ -196,6 +201,7 @@ const api = {
   dbCabinetCreate: (cabinet) => ipcRenderer.invoke('db-cabinet-create', cabinet),
   dbCabinetUpdate: (id, updates) => ipcRenderer.invoke('db-cabinet-update', { id, updates }),
   dbCabinetDelete: (id) => ipcRenderer.invoke('db-cabinet-delete', id),
+  dbCabinetDeleteByProject: (projectId) => ipcRenderer.invoke('db-cabinet-delete-by-project', projectId),
   dbCabinetFindById: (id) => ipcRenderer.invoke('db-cabinet-find-by-id', id),
   dbCabinetFindAll: () => ipcRenderer.invoke('db-cabinet-find-all'),
   dbCabinetGetDevices: (cabinetId) => ipcRenderer.invoke('db-cabinet-get-devices', cabinetId),
@@ -252,6 +258,77 @@ const api = {
   dbIngestFindById: (type, id) => ipcRenderer.invoke('db-ingest-find-by-id', { type, id }),
   dbIngestGetStats: (type) => ipcRenderer.invoke('db-ingest-get-stats', { type }),
   dbIngestMarkPoll: (type, id, status, error) => ipcRenderer.invoke('db-ingest-mark-poll', { type, id, status, error }),
+
+  // ============================================================
+  // P2–P7 全网设备统一纳管与数智机房可视化
+  // 所有 invoke 返回统一信封 { success, data?, error? }；
+  // 订阅型方法返回 unsubscribe 函数，组件卸载时必须调用，避免监听器泄漏。
+  // ============================================================
+
+  // P2：采集引擎启停与状态
+  collectorStart: (opts) => ipcRenderer.invoke('collector-start', opts),
+  collectorStop: () => ipcRenderer.invoke('collector-stop'),
+  collectorStatus: () => ipcRenderer.invoke('collector-status'),
+  collectorOnce: () => ipcRenderer.invoke('collector-once'),
+  collectorSetMode: (mode) => ipcRenderer.invoke('collector-set-mode', { mode }),
+  collectorInjectScenario: (deviceId, patch) => ipcRenderer.invoke('collector-inject-scenario', { deviceId, patch }),
+  collectorClearScenario: (deviceId) => ipcRenderer.invoke('collector-clear-scenario', { deviceId }),
+  collectorSnapshot: () => ipcRenderer.invoke('collector-snapshot'),
+
+  // P5：指标查询（实时值 / 曲线 / 端口）
+  metricsLatest: (deviceId) => ipcRenderer.invoke('metrics-latest', { deviceId }),
+  metricsHistory: (opts) => ipcRenderer.invoke('metrics-history', opts),
+  metricsPorts: (deviceId) => ipcRenderer.invoke('metrics-ports', { deviceId }),
+
+  // P3：OID 试读诊断 / 能力探测
+  oidProbe: (opts) => ipcRenderer.invoke('oid-probe', opts),
+  capabilityProbe: (deviceId) => ipcRenderer.invoke('capability-probe', { deviceId }),
+
+  // P4：网段发现 → 识别 → 批量纳管
+  netScan: (opts) => ipcRenderer.invoke('net-scan', opts),
+  netIdentify: (opts) => ipcRenderer.invoke('net-identify', opts),
+  deviceBatchEnroll: (opts) => ipcRenderer.invoke('device-batch-enroll', opts),
+  // 保存设备监控配置（机柜绑定 + SNMP 凭据加密落库）
+  saveMonitorConfig: (deviceId, config) => ipcRenderer.invoke('device-save-monitor-config', { deviceId, config }),
+
+  // P6：资产态 → 3D 规划态单向同步；合并指标状态的机柜着色入口
+  dcSyncDevices: () => ipcRenderer.invoke('dc-sync-devices'),
+  getRackStatusCombined: () => ipcRenderer.invoke('dc-rack-status-combined'),
+
+  // P7：syslog / 流量 / 配置备份
+  syslogStart: (port) => ipcRenderer.invoke('syslog-start', { port }),
+  syslogStop: () => ipcRenderer.invoke('syslog-stop'),
+  syslogStatus: () => ipcRenderer.invoke('syslog-status'),
+  syslogEvents: (opts) => ipcRenderer.invoke('syslog-events', opts),
+  flowStart: (port) => ipcRenderer.invoke('flow-start', { port }),
+  flowStop: () => ipcRenderer.invoke('flow-stop'),
+  flowStatus: () => ipcRenderer.invoke('flow-status'),
+  flowTopN: (opts) => ipcRenderer.invoke('flow-topn', opts),
+  configBackup: (deviceId) => ipcRenderer.invoke('config-backup', { deviceId }),
+  configBackupList: (deviceId) => ipcRenderer.invoke('config-backup-list', { deviceId }),
+  configDiff: (opts) => ipcRenderer.invoke('config-diff', opts),
+
+  // 事件订阅（返回退订函数）
+  onMetricsUpdated: (callback) => {
+    const handler = (event, data) => callback(data)
+    ipcRenderer.on('metrics-updated', handler)
+    return () => ipcRenderer.removeListener('metrics-updated', handler)
+  },
+  onDeviceStatusChanged: (callback) => {
+    const handler = (event, data) => callback(data)
+    ipcRenderer.on('device-status-changed', handler)
+    return () => ipcRenderer.removeListener('device-status-changed', handler)
+  },
+  onSyslogEvent: (callback) => {
+    const handler = (event, data) => callback(data)
+    ipcRenderer.on('syslog-event', handler)
+    return () => ipcRenderer.removeListener('syslog-event', handler)
+  },
+  onDcDevicesSynced: (callback) => {
+    const handler = (event, data) => callback(data)
+    ipcRenderer.on('dc-devices-synced', handler)
+    return () => ipcRenderer.removeListener('dc-devices-synced', handler)
+  },
 }
 
 // 暴露到主世界（渲染进程通过 window.electronAPI 访问）

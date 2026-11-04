@@ -77,15 +77,19 @@ export async function migrateCanvasLayout() {
     }
   }
 
-  layoutStore.migrated = true
-  layoutStore.save()
-
-  // 迁移成功后删除旧数据（仅保留本次导入成功的坐标，edges 丢弃）
-  try {
-    localStorage.removeItem(OLD_KEY)
-  } catch (e) {
-    // 忽略
+  // 仅当确有坐标成功导入时才标记迁移完成并删除旧数据；
+  // 若 imported === 0（设备尚未加载 / 匹配失败），保留旧数据且不置 migrated，
+  // 以便后续设备就绪后可重试，避免旧画布坐标被不可逆销毁（严重数据丢失）。
+  if (imported > 0) {
+    layoutStore.migrated = true
+    layoutStore.save()
+    try {
+      localStorage.removeItem(OLD_KEY)
+    } catch (e) {
+      // 忽略
+    }
+    return { migrated: true, imported }
   }
 
-  return { migrated: true, imported }
+  return { migrated: false, imported: 0, reason: 'no-match' }
 }

@@ -2,10 +2,12 @@ const { app, BrowserWindow, shell, ipcMain, dialog, safeStorage, protocol } = re
 const path = require('path')
 const fs = require('fs')
 // 启动早期日志 - 同步写文件，不依赖任何模块
-try { fs.writeFileSync('C:\\temp\\netops-boot.log', 'main.js require stage 1: ' + new Date().toISOString() + '\n') } catch(e) {}
+try { const _os = require('os'); fs.writeFileSync(_os.tmpdir() + '/netops-boot.log', 'main.js require stage 1: ' + new Date().toISOString() + '\n') } catch(e) {}
 const os = require('os')
 const { exec, spawn } = require('child_process')
 const { pathToFileURL } = require('url')
+const net = require('net')
+const dns = require('dns')
 
 // ============================================================
 // 调试日志 - 强制同步写入（自包含，彻底消除 TDZ / 初始化顺序风险）
@@ -85,6 +87,9 @@ const topologyDAO = require('./database/topologyDAO')
 const configDAO = require('./database/configDAO')
 const dataCenterDAO = require('./database/dataCenterDAO')
 const ingestDAO = require('./database/ingestDAO')
+const metricDAO = require('./database/metricDAO')
+// P2–P7 全网设备统一纳管：采集引擎 / SNMP / syslog / 流量 / 配置备份 的 IPC 集成层
+const { registerMonitoringIpc, toRackLevel } = require('./monitoring-ipc')
 
 // 引入SNMP模块（交换机端口监控）
 let snmp = null
@@ -143,6 +148,7 @@ function safeOn(channel, fn) {
 // 全局变量
 let mainWindow = null
 let isQuitting = false
+let pendingForceCloseTimer = null  // 关闭兜底定时器（confirmClose(false) 时需取消，避免强制关窗丢数据）
 let userDataPath = null
 let isFirstInstall = false  // 首次安装标志
 
@@ -244,9 +250,14 @@ function createWindow() {
         debugLog('Window close requested, sending before-close')
         mainWindow.webContents.send('before-close')
         // 给渲染进程 3 秒时间保存数据，然后强制关闭
-        setTimeout(() => {
+        if (pendingForceCloseTimer) clearTimeout(pendingForceCloseTimer)
+        pendingForceCloseTimer = setTimeout(() => {
+          pendingForceCloseTimer = null
           if (mainWindow && !mainWindow.isDestroyed()) {
             debugLog('Force closing after timeout')
+            // 兜底落盘：渲染端 3 秒未回执即强关窗口，先做一次同步落盘，
+            // 避免最近 500ms 内的 JSON 侧防抖写入与未提交数据随强关丢失（源代码审查 3.1-14）。
+            try { flushDbSync() } catch (e) { debugLog('force-close flush failed: ' + e.message) }
             isQuitting = true
             mainWindow.close()
           }
@@ -300,6 +311,11 @@ function createWindow() {
   }
 }
 
+// 安全审计 3.1-13：应用退出前强制 flush 内存中的防抖写入，避免未落盘的修改丢失
+app.on('before-quit', () => {
+  try { flushDbSync() } catch (e) {}
+})
+
 app.whenReady().then(async () => {
   // ====== 注册 app:// 文件协议（修复黑屏根因）======
   // 将 app://<path> 映射到 app.asar/dist/<path>。
@@ -311,7 +327,14 @@ app.whenReady().then(async () => {
         let u = String(request.url || '').replace(/^app:\/\//, '')
         u = u.replace(/^\.\//, '').replace(/^\/+/, '')
         u = u.split('?')[0].split('#')[0]
-        const filePath = path.normalize(path.join(__dirname, '..', 'dist', u))
+        // 包含性校验：解析结果必须仍落在 dist 目录内，杜绝 ../ 路径穿越（安全审计 3.1-1）
+        const baseDir = path.normalize(path.join(__dirname, '..', 'dist'))
+        const filePath = path.normalize(path.join(baseDir, u))
+        if (filePath !== baseDir && !filePath.startsWith(baseDir + path.sep)) {
+          debugLog('app:// blocked path traversal: ' + u)
+          callback({ error: -2 })
+          return
+        }
         callback({ path: filePath })
       } catch (e) {
         callback({ error: -2 })
@@ -390,11 +413,14 @@ safeOn('window-close', () => {
 safeOn('confirm-close', (event, shouldClose) => {
   debugLog('confirm-close received: ' + shouldClose)
   if (shouldClose && mainWindow) {
+    if (pendingForceCloseTimer) { clearTimeout(pendingForceCloseTimer); pendingForceCloseTimer = null }
     flushDbSync()
     debugLog('Flushed db before close')
     isQuitting = true
     mainWindow.close()
   } else {
+    // 渲染端明确拒绝关窗：取消 3 秒强制关窗兜底，避免静默丢数据
+    if (pendingForceCloseTimer) { clearTimeout(pendingForceCloseTimer); pendingForceCloseTimer = null }
     isQuitting = false
   }
 })
@@ -482,12 +508,15 @@ safeHandle('credentials-decrypt', async (event, enc) => {
 })
 
 // IPC: Ping — 通用ping函数，同时兼容真实/虚拟设备，中文/英文系统
-async function pingDevice(ip) {
+async function pingDevice(ip, opts = {}) {
   if (!isValidIp(ip)) return false
   // 参数数组执行，杜绝命令注入；chcp 由 spawn 的 cmd 包装处理（Windows 编码）
+  // 入参 count / timeout(ms) 校验后作为 ping 次数与超时，纠正"1 包 3 秒判定"语义偏差（安全审计 3.1-9）
+  const count = Math.min(10, Math.max(1, parseInt(opts.count, 10) || 2))
+  const timeoutMs = Math.min(10000, Math.max(200, parseInt(opts.timeout, 10) || 2000))
   const args = process.platform === 'win32'
-    ? ['/c', 'chcp', '65001', '>nul', '&', 'ping', '-n', '2', '-w', '2000', ip]
-    : ['-n', '2', '-W', '2000', ip]
+    ? ['/c', 'chcp', '65001', '>nul', '&', 'ping', '-n', String(count), '-w', String(timeoutMs), ip]
+    : ['-n', String(count), '-W', String(Math.ceil(timeoutMs / 1000)), ip]
   const bin = process.platform === 'win32' ? 'cmd' : 'ping'
   const { success, output } = await safeSpawn(bin, args, { timeout: 15000 })
   console.log(`[pingDevice] ping完成, IP: ${ip}, success: ${success}`)
@@ -499,8 +528,8 @@ async function pingDevice(ip) {
   return isOnline
 }
 
-safeHandle('ping', async (event, { target }) => {
-  const success = await pingDevice(target)
+safeHandle('ping', async (event, { target, count, timeout }) => {
+  const success = await pingDevice(target, { count, timeout })
   return { success }
 })
 
@@ -756,14 +785,28 @@ safeHandle('nslookup', async (event, { domain }) => {
 
 // IPC: 端口扫描
 safeHandle('scan-port', async (event, { target, port, timeout = 1000 }) => {
+  // 入参校验：target 须为合法 IP/域名，port 须为 1-65535 整数（安全审计 3.1-6）
+  if (!isValidIp(target) && !isValidDomain(target)) {
+    return { success: false, error: '无效的目标地址（仅支持合法 IP 或域名）' }
+  }
+  const portNum = parseInt(port, 10)
+  if (!Number.isInteger(portNum) || portNum < 1 || portNum > 65535) {
+    return { success: false, error: '无效的端口号（须为 1-65535）' }
+  }
+  const t = Math.min(30000, Math.max(100, parseInt(timeout, 10) || 1000))
   return new Promise((resolve) => {
     const net = require('net')
     const socket = new net.Socket()
-    socket.setTimeout(timeout)
+    socket.setTimeout(t)
     socket.on('connect', () => { socket.destroy(); resolve({ open: true }) })
     socket.on('timeout', () => { socket.destroy(); resolve({ open: false }) })
     socket.on('error', () => { socket.destroy(); resolve({ open: false }) })
-    socket.connect(port, target)
+    try {
+      socket.connect(portNum, target)
+    } catch (e) {
+      try { socket.destroy() } catch (_) {}
+      resolve({ open: false })
+    }
   })
 })
 
@@ -791,6 +834,13 @@ safeHandle('snmp-get-ports', async (event, { ip, community = 'public', timeout =
   if (!snmp) {
     return { success: false, error: 'SNMP模块未安装' }
   }
+  // 入参校验（安全审计 3.1-8）：ip 须合法；community 仅允许可见 ASCII，杜绝注入/异常字符
+  if (!isValidIp(ip) && !isValidDomain(ip)) {
+    return { success: false, error: '无效的 SNMP 目标地址' }
+  }
+  if (typeof community !== 'string' || !/^[\x20-\x7E]{0,64}$/.test(community)) {
+    return { success: false, error: '无效的 community 字符串' }
+  }
   
   return new Promise((resolve) => {
     try {
@@ -817,7 +867,7 @@ safeHandle('snmp-get-ports', async (event, { ip, community = 'public', timeout =
       }, (err) => {
         if (err) {
           session.close()
-          resolve({ success: false, error: err.message })
+          resolve({ success: false, error: 'SNMP 查询失败（目标不可达或设备不支持）' })
           return
         }
         
@@ -833,7 +883,7 @@ safeHandle('snmp-get-ports', async (event, { ip, community = 'public', timeout =
         }, (err) => {
           if (err) {
             session.close()
-            resolve({ success: false, error: err.message })
+            resolve({ success: false, error: 'SNMP 查询失败（目标不可达或设备不支持）' })
             return
           }
           
@@ -849,7 +899,7 @@ safeHandle('snmp-get-ports', async (event, { ip, community = 'public', timeout =
           }, (err) => {
             if (err) {
               session.close()
-              resolve({ success: false, error: err.message })
+              resolve({ success: false, error: 'SNMP 查询失败（目标不可达或设备不支持）' })
               return
             }
             
@@ -863,11 +913,11 @@ safeHandle('snmp-get-ports', async (event, { ip, community = 'public', timeout =
                 }
               }
             }, (err) => {
-              session.close()
-              if (err) {
-                resolve({ success: false, error: err.message })
-                return
-              }
+            session.close()
+            if (err) {
+              resolve({ success: false, error: 'SNMP 查询失败（目标不可达或设备不支持）' })
+              return
+            }
               
               // Filter out loopback and null interfaces, keep only physical ports
               const filteredPorts = ports.filter(p => {
@@ -878,39 +928,56 @@ safeHandle('snmp-get-ports', async (event, { ip, community = 'public', timeout =
                        p.name.length > 0
               })
               
+              session.close() // 修复（安全审计 3.1-8）：成功路径原不关闭 session，每次查询泄漏一个 UDP socket
               resolve({ success: true, ports: filteredPorts })
             })
           })
         })
       })
     } catch (e) {
-      resolve({ success: false, error: e.message })
+      resolve({ success: false, error: 'SNMP 查询失败（目标不可达或设备不支持）' })
     }
   })
 })
 
 // IPC: 设备状态变化通知（邮件/企业微信/钉钉）
-safeHandle('notify-status-change', async (event, { device, prevStatus, newStatus }) => {
+// 兼容两种载荷形状：① 旧形状 { device, prevStatus, newStatus }；② 新形状
+// { level, deviceName, message, type, timestamp }（来自 src/stores/alert.js
+// 的 triggerNotification）。新形状无 device 字段，故不再依赖 device.name，
+// 优先读 deviceName，回退到 device.name/ip，避免 device 为 undefined 时抛 TypeError。
+safeHandle('notify-status-change', async (event, payload) => {
   try {
+    const {
+      device, prevStatus, newStatus,
+      deviceName, message, level, type
+    } = payload || {}
+
+    const name = deviceName || (device && (device.name || device.ip)) || '未知设备'
+    const ip = (device && device.ip) || ''
     const statusText = newStatus === 'online' ? '上线' : '离线'
-    const msg = `设备【${device.name || device.ip}】(${device.ip}) 状态变化：${prevStatus} → ${statusText}`
+    const msg = message ||
+      `设备【${name}】${ip ? '(' + ip + ')' : ''} 状态变化：${prevStatus || ''} → ${statusText}`
     debugLog(`notify-status-change: ${msg}`)
 
     // 1. 系统通知（Windows Toast）
     if (process.platform === 'win32') {
       // 使用系统通知，需要主窗口存在
       if (mainWindow && !mainWindow.isDestroyed()) {
-        mainWindow.webContents.send('status-change-notify', { device, prevStatus, newStatus, message: msg })
+        mainWindow.webContents.send('status-change-notify', {
+          device: device || { name, ip }, prevStatus, newStatus, message: msg
+        })
       }
     }
 
     // 2. 邮件通知（读取用户配置）
+    // 修复（安全审计 3.1-5）：原实现用 ipcMain.emit 触发 handle 型通道导致挂起，已改为直接读 dbCache。
+    // 当前版本不在主进程内发起邮件/企业微信/钉钉发送（避免依赖未接入的 SMTP 配置与凭据处理，
+    // 以及由此带来的明文凭据落库/滥用面），仅保留读取用户账户配置的接口位。
+    // 若需启用邮件通知，应在独立的、经过审计的通知服务中实现，而非在主进程内联拼装。
     try {
-      const accountsData = await new Promise((resolve) => {
-        ipcMain.emit('db-load-accounts', { sender: null }, (result) => resolve(result))
-      }).catch(() => null)
-      // 如果用户配置了SMTP，则发邮件（这里留接口，具体实现由用户配置驱动）
-      // TODO: 读取通知配置，发送邮件/企业微信/钉钉
+      const accountsData = dbCache && dbCache.accounts ? dbCache.accounts : {}
+      debugLog('notify-status-change: accounts=' + Object.keys(accountsData).length)
+      // 显式 no-op：仅保留接口，当前不做邮件发送
     } catch (e) { debugLog('notify email error: ' + e.message) }
 
     return { success: true }
@@ -969,9 +1036,32 @@ ipcMain.on('open-webview', (event, data) => {
   }
 
   const targetUrl = urls[0]
-  debugLog('open-webview: opening ' + targetUrl)
+  // 协议白名单校验（安全审计 3.1-2）：仅允许 http/https，杜绝 file:// / app:// 等
+  // 任意本地资源加载与钓鱼面。无效 URL 直接拒绝，不打开窗口。
+  let urlOk = false
+  try {
+    const parsed = new URL(targetUrl)
+    urlOk = parsed.protocol === 'http:' || parsed.protocol === 'https:'
+  } catch (e) { urlOk = false }
+  if (!urlOk) {
+    debugLog('open-webview: rejected non-http(s) url: ' + targetUrl)
+    return
+  }
+  // 用户确认（安全审计 c4#6 / c7#1）：即便 URL 已通过协议白名单，仍弹出宿主确认，
+  // 防止恶意设备清单诱导打开伪造公网管理页（钓鱼）。取消则不开窗。
+  dialog.showMessageBox(mainWindow, {
+    type: 'warning',
+    title: '打开外部链接确认',
+    message: '即将在内置浏览器打开以下外部链接，请确认其可信：',
+    detail: targetUrl,
+    buttons: ['取消', '继续打开'],
+    defaultId: 1,
+    cancelId: 0
+  }).then(({ response }) => {
+    if (response !== 1) { debugLog('open-webview: canceled by user: ' + targetUrl); return }
+    debugLog('open-webview: opening ' + targetUrl)
 
-  const webviewWindow = new BrowserWindow({
+    const webviewWindow = new BrowserWindow({
     width: 1280,
     height: 860,
     minWidth: 800,
@@ -1006,11 +1096,26 @@ ipcMain.on('open-webview', (event, data) => {
     'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/80.0.3987.149 Safari/537.36'
   )
 
-  // 忽略 HTTPS 证书错误（安全审计 C-003：旧设备自签证书场景，仅允许自签证书，不拒绝证书错误）
-  // 注意：这是内网设备管理的必要功能（旧设备使用自签名证书），保留但要限制范围
+  // 忽略 HTTPS 证书错误（安全审计 C-003 / 3.1-3）：旧设备自签证书场景。
+  // 原实现对所有 URL、所有证书错误一律放行，导致访问公网站点时证书校验完全失效（MITM）。
+  // 现收窄范围：仅对"内网/环回/链路本地"目标（私有设备管理面）接受证书错误，
+  // 公网站点仍走正常证书校验，避免主进程成为通用 MITM 跳板。
   webviewWindow.webContents.on('certificate-error', (event, url, error, certificate, callback) => {
-    event.preventDefault()
-    callback(true) // 内网设备自签证书必须接受，否则无法管理旧设备
+    let internal = false
+    try {
+      const u = new URL(url)
+      const h = u.hostname.toLowerCase()
+      internal = /^127\./.test(h) || /^10\./.test(h) || /^192\.168\./.test(h) ||
+        /^172\.(1[6-9]|2\d|3[01])\./.test(h) || /^169\.254\./.test(h) ||
+        /^localhost$/.test(h) || h.endsWith('.localhost') || h.endsWith('.local') ||
+        /^\[?(::1|fe80:|fc|fd)/i.test(h) || /^169\.254\.169\.254$/.test(h)
+    } catch (e) { internal = false }
+    if (internal) {
+      event.preventDefault()
+      callback(true)
+    } else {
+      callback(false) // 公网站点：拒绝并暴露证书错误
+    }
   })
 
   // 页面加载完成后显示窗口
@@ -1039,6 +1144,9 @@ ipcMain.on('open-webview', (event, data) => {
     ipcMain.removeListener('browser-shell-maximize', maximizeHandler)
     ipcMain.removeListener('browser-shell-close', closeHandler)
     ipcMain.removeHandler('browser-shell-isMaximized')
+    // 同步从 safeHandle 去重集合移除，否则第二个 browser-shell 窗口的
+    // safeHandle('browser-shell-isMaximized') 会被判重跳过 → invoke 直接 reject（安全审计 c3.1-14 收尾）
+    _registeredIpcChannels.delete('browser-shell-isMaximized')
   })
 
   // 加载浏览器外壳页面
@@ -1055,6 +1163,7 @@ ipcMain.on('open-webview', (event, data) => {
       debugLog('open-webview: executeJavaScript error: ' + err.message)
     })
   })
+  }).catch(() => {})
 })
 
 safeHandle('save-file', async (event, { content, defaultName, filters }) => {
@@ -1112,13 +1221,20 @@ function getDbPath() {
 
 function initDb() {
   const installedFlag = path.join(userDataPath || os.tmpdir(), '.installed')
-  
-  // 首次安装检测：没有 .installed 标记文件时，清空所有旧数据
-  isFirstInstall = !fs.existsSync(installedFlag)
+  const dbPath = getDbPath()
+
+  // 首次安装检测：没有 .installed 标记文件时，通常意味着全新安装。
+  // 安全加固（源代码审查 3.1-11）：原实现在标记文件缺失时无条件清空已有数据库与
+  // userData 目录——一旦标记因杀软清理/只读失败/目录部分同步而丢失，用户全部数据会被
+  // 静默清空。现仅在"标记缺失 且 SQLite 数据库文件也不存在"时（即确属全新安装）才执行
+  // 清空；若标记缺失但数据库已存在，则视为标记丢失，仅重建标记、不破坏任何已有数据。
+  const flagMissing = !fs.existsSync(installedFlag)
+  const dbMissing = !fs.existsSync(dbPath)
+  isFirstInstall = flagMissing && dbMissing
+
   if (isFirstInstall) {
-    debugLog('initDb: first install detected, wiping old data')
+    debugLog('initDb: fresh install (no flag and no existing db), wiping stale data')
     // 删除旧的数据库文件（如果存在）
-    const dbPath = getDbPath()
     if (fs.existsSync(dbPath)) {
       try { fs.unlinkSync(dbPath) } catch(e) { debugLog('initDb: delete old db failed: ' + e.message) }
     }
@@ -1133,6 +1249,11 @@ function initDb() {
     // 创建安装标记文件，标记已初始化
     try { fs.writeFileSync(installedFlag, 'installed') } catch(e) {}
     debugLog('initDb: fresh install, will use SQLite database')
+  } else if (flagMissing && !dbMissing) {
+    // 标记文件丢失但数据库尚在：仅重建标记，绝不清空用户数据
+    debugLog('initDb: installed flag missing but db exists, restoring flag without wiping')
+    try { fs.writeFileSync(installedFlag, 'installed') } catch(e) {}
+    isFirstInstall = false
   }
   
   // 初始化 SQLite 数据库
@@ -1150,7 +1271,15 @@ function initDb() {
       dbCache = JSON.parse(fs.readFileSync(dbPath, 'utf-8'))
     }
   } catch (e) {
-    debugLog('initDb read error: ' + e.message)
+    // 解析失败：原实现静默置空重建，无任何备份 → 数据一次性归零（安全审计 c5.3）。
+    // 现先保留损坏文件副本（.corrupt-<时间戳>），便于人工恢复，再继续以空缓存启动。
+    debugLog('initDb read error (corrupt json): ' + e.message)
+    try {
+      const dbPath = getDbPath()
+      if (fs.existsSync(dbPath)) {
+        fs.copyFileSync(dbPath, dbPath + '.corrupt-' + Date.now())
+      }
+    } catch (e2) { debugLog('initDb backup corrupt db failed: ' + e2.message) }
   }
   if (!dbCache) {
     dbCache = {
@@ -1416,6 +1545,17 @@ safeHandle('db-device-delete', async (event, id) => {
   }
 })
 
+safeHandle('db-device-delete-by-project', async (event, projectId) => {
+  try {
+    const removed = deviceDAO.deleteByProject(projectId)
+    debugLog('db-device-delete-by-project: ' + projectId + ' -> ' + removed)
+    return { success: true, removed }
+  } catch (err) {
+    debugLog('db-device-delete-by-project error: ' + err.message)
+    return { success: false, error: err.message }
+  }
+})
+
 safeHandle('db-device-find-by-id', async (event, id) => {
   try {
     const result = deviceDAO.findById(id)
@@ -1503,12 +1643,23 @@ safeHandle('db-cabinet-find-by-id', async (event, id) => {
   }
 })
 
-safeHandle('db-cabinet-find-all', async () => {
+safeHandle('db-cabinet-find-all', async (event, filters) => {
   try {
-    const result = cabinetDAO.findAll()
+    const result = cabinetDAO.findAll(filters || {})
     return { success: true, data: result }
   } catch (err) {
     debugLog('db-cabinet-find-all error: ' + err.message)
+    return { success: false, error: err.message }
+  }
+})
+
+safeHandle('db-cabinet-delete-by-project', async (event, projectId) => {
+  try {
+    const removed = cabinetDAO.deleteByProject(projectId)
+    debugLog('db-cabinet-delete-by-project: ' + projectId + ' -> ' + removed)
+    return { success: true, removed }
+  } catch (err) {
+    debugLog('db-cabinet-delete-by-project error: ' + err.message)
     return { success: false, error: err.message }
   }
 })
@@ -2238,20 +2389,9 @@ function getManufacturerFromMac(mac) {
     '8C57EE': '创维',
     'A865B2': '创维',
     'B0E57D': '创维',
-    'C0A545': '创维',
     'D4F57A': '创维',
     'E8B748': '创维',
     '001F8F': '天地伟业',
-    '787EBC': '皓视通',
-    'BCAD28': '皓视通',
-    'E0BB9E': '皓视通',
-    '44D5F2': '皓视通',
-    '20F41B': '皓视通',
-    '9C644A': '皓视通',
-    'D4970B': '皓视通',
-    'EC172F': '皓视通',
-    '64DB8B': '皓视通',
-    'AC4E91': '皓视通',
     '10C61F': '华为',
     'F8A6D0': '华为',
     'D46D6D': '华为',
@@ -2286,16 +2426,13 @@ function getManufacturerFromMac(mac) {
     '9C99A0': '小米',
     '349B5B': '小米',
     '58BEFD': '小米',
-    'F8A45F': '小米',
     '70C946': '小米',
     '54EF44': '小米',
     '846988': '小米',
-    '3C846A': '小米',
     '286C07': '小米',
     '40F308': '小米',
     '6817E0': '小米',
     'A4D45C': '小米',
-    'F0A731': '小米',
     'DC4427': '小米',
     '30D16B': '小米',
     '48A195': '小米',
@@ -2773,13 +2910,24 @@ function discoverOnvifSingle(probeMsg, localAddr) {
 
 // IPC: 获取摄像头快照（支持 Basic Auth）
 safeHandle('fetch-camera-snapshot', async (event, { url, username, password }) => {
+  // 入参校验（安全审计 3.1-7）：仅允许 http/https；非法 URL 在 Promise 执行器外先判错，
+  // 避免 new URL() 在 Promise 执行器内抛错导致 invoke 永久挂起。
+  let parsed
+  try {
+    parsed = new URL(String(url || ''))
+  } catch (e) {
+    return { success: false, error: '无效的快照 URL' }
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    return { success: false, error: '仅支持 http/https 快照地址' }
+  }
+  const lib = parsed.protocol === 'https:' ? require('https') : require('http')
+  const MAX_SNAPSHOT_BYTES = 10 * 1024 * 1024 // 10MB 上限，避免超大响应撑爆内存
   return new Promise((resolve) => {
-    const http = require('http')
-    const options = new URL(url)
     const reqOptions = {
-      hostname: options.hostname,
-      port: options.port || 80,
-      path: options.pathname + options.search,
+      hostname: parsed.hostname,
+      port: parsed.port || (parsed.protocol === 'https:' ? 443 : 80),
+      path: parsed.pathname + parsed.search,
       method: 'GET',
       timeout: 8000,
       headers: {
@@ -2787,12 +2935,21 @@ safeHandle('fetch-camera-snapshot', async (event, { url, username, password }) =
       }
     }
     if (username && password) {
-      reqOptions.headers['Authorization'] = 'Basic ' + Buffer.from(username + ':' + password).toString('base64')
+      reqOptions.headers['Authorization'] = 'Basic ' + Buffer.from(String(username) + ':' + String(password)).toString('base64')
     }
 
-    const req = http.request(reqOptions, (res) => {
+    const req = lib.request(reqOptions, (res) => {
       const chunks = []
-      res.on('data', chunk => chunks.push(chunk))
+      let total = 0
+      res.on('data', chunk => {
+        total += chunk.length
+        if (total > MAX_SNAPSHOT_BYTES) {
+          req.destroy()
+          resolve({ success: false, error: '快照响应过大（>' + MAX_SNAPSHOT_BYTES + ' 字节）' })
+          return
+        }
+        chunks.push(chunk)
+      })
       res.on('end', () => {
         const buffer = Buffer.concat(chunks)
         if (res.statusCode === 200 && buffer.length > 100) {
@@ -2987,9 +3144,15 @@ function getSystemSSH() {
 }
 
 safeHandle('ssh-connect', async (event, { connectionId, device, proxy }) => {
-  const { ip, sshPort, sshUser, sshPass, sshTimeout, privateKey } = device
+  const { ip, sshPort, sshUser, sshPass, sshTimeout, privateKey, sshProtocol, enablePass } = device
   try {
     if (sshConnections[connectionId]) return { success: false, error: '该设备已经连接' }
+    // 消费连接参数（v-views 移交 / 安全审计）：ssh2 仅支持 SSH2 协议。
+    // 设备若配置为 telnet / ssh1，显式拒绝并给出清晰错误，避免静默用 SSH2 去连 telnet 端口
+    // 而产生"算法协商失败"等令人困惑的失败；也避免视图侧出现"选了却没生效"的死控件。
+    if (sshProtocol && sshProtocol !== 'ssh2') {
+      return { success: false, error: '当前内置 SSH 客户端仅支持 SSH2 协议，不支持 ' + sshProtocol }
+    }
     const doConnect = (retryCount = 0) => {
       const conn = new SSHClient()
       const config = {
@@ -2997,8 +3160,8 @@ safeHandle('ssh-connect', async (event, { connectionId, device, proxy }) => {
         port: parseInt(sshPort) || 22,
         username: sshUser || 'admin',
         readyTimeout: (sshTimeout || 30) * 1000,
-        // 公钥认证（私钥字符串）
-        ...(privateKey ? { privateKey } : (sshPass ? { password: sshPass } : {})),
+        // 公钥认证优先；否则仅在 enablePass 未被显式关闭时使用密码（v-views 移交：消费 enablePass 参数）
+        ...(privateKey ? { privateKey } : (enablePass !== false && sshPass ? { password: sshPass } : {})),
         // 完整的全算法兼容配置，一个都不能少，兼容所有新老服务器
         algorithms: {
           kex: [
@@ -3231,6 +3394,14 @@ safeOn('ssh-shell-resize', (event, { connectionId, cols, rows }) => {
 safeHandle('ssh-disconnect', async (event, { connectionId }) => {
   // 先清理该连接的所有隧道
   cleanupTunnelsByConnection(connectionId)
+  // 关闭并清理该连接的会话日志流，避免文件句柄泄漏（安全审计 c5.3：ssh-disconnect 未清理 sessionLogStreams）
+  if (sessionLogStreams[connectionId]) {
+    try {
+      sessionLogStreams[connectionId].write(`\n=== Session ended (disconnect): ${new Date().toISOString()} ===\n`)
+      sessionLogStreams[connectionId].end()
+    } catch (e) {}
+    delete sessionLogStreams[connectionId]
+  }
   const conn = sshConnections[connectionId]
   if (conn) {
     try { conn.shell?.close() } catch (e) {}
@@ -3395,7 +3566,8 @@ debugLog('=== main.js loaded completely ===')
 // ============================================================
 // SSH 隧道 / 端口转发
 // ============================================================
-const net = require('net')
+// 注意：net 已在文件顶部 (L9) 模块级声明（const net = require('net')），
+// 此处直接复用，避免重复声明导致 "Identifier 'net' has already been declared" 语法错误。
 const sshTunnels = {}
 // sshTunnels[id] = { type, connectionId, localPort, remoteAddr, remotePort, server }
 
@@ -3597,27 +3769,90 @@ const axios = require('axios')
 // SSRF——渲染进程传入内网/环回/链路本地地址即可让主进程代为请求，
 // 借用应用的网络位置探测内网服务。现限制协议为 http/https，
 // 并显式拒绝环回、私网、链路本地与保留段目标。
-function isPublicHttpUrl(raw) {
-  let u;
-  try { u = new URL(String(raw)); } catch (e) { return false; }
-  if (u.protocol !== 'http:' && u.protocol !== 'https:') return false;
-  const host = u.hostname;
-  // 环回 / 私网 / 链路本地 / 保留段（IPv4 点分十进制与 IPv6 十六进制均覆盖）
-  if (host === 'localhost' || host.endsWith('.localhost')) return false;
-  if (/^127\./.test(host)) return false;
-  if (/^10\./.test(host)) return false;
-  if (/^192\.168\./.test(host)) return false;
-  if (/^172\.(1[6-9]|2\d|3[01])\./.test(host)) return false;
-  if (/^169\.254\./.test(host)) return false;
-  if (/^0\./.test(host) || host === '0.0.0.0') return false;
-  if (/^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(host)) return false; // CGNAT 100.64/10
-  if (/^192\.0\.2\./.test(host) || /^198\.51\.100\./.test(host) || /^203\.0\.113\./.test(host)) return false; // TEST-NET
-  if (/^::1$/.test(host) || /^fe80:/i.test(host) || /^fc/i.test(host) || /^fd/i.test(host)) return false;
-  return true;
+// 将十进制/十六进制/八进制 IP 字面量还原为点分 IPv4（new URL 不会归一化这些编码）
+function ipLiteralToDotted(host) {
+  if (/^\d+$/.test(host)) {
+    const n = Number(host)
+    if (n >= 0 && n <= 0xffffffff) {
+      return [(n >>> 24) & 255, (n >>> 16) & 255, (n >>> 8) & 255, n & 255].join('.')
+    }
+    return null
+  }
+  if (/^0x[0-9a-f]+$/i.test(host)) {
+    const n = parseInt(host, 16)
+    if (n >= 0 && n <= 0xffffffff) {
+      return [(n >>> 24) & 255, (n >>> 16) & 255, (n >>> 8) & 255, n & 255].join('.')
+    }
+    return null
+  }
+  if (/^0[0-7]+$/.test(host)) {
+    const n = parseInt(host, 8)
+    if (n >= 0 && n <= 0xffffffff) {
+      return [(n >>> 24) & 255, (n >>> 16) & 255, (n >>> 8) & 255, n & 255].join('.')
+    }
+    return null
+  }
+  return null
+}
+
+// 判定 IP 是否落在私网/环回/链路本地/保留段（IPv4 与 IPv6 均覆盖）
+function isPrivateIp(ip) {
+  if (net.isIPv4(ip)) {
+    const p = ip.split('.').map(Number)
+    if (p[0] === 10) return true
+    if (p[0] === 127) return true
+    if (p[0] === 0) return true
+    if (p[0] === 169 && p[1] === 254) return true
+    if (p[0] === 192 && p[1] === 168) return true
+    if (p[0] === 172 && p[1] >= 16 && p[1] <= 31) return true
+    if (p[0] === 100 && p[1] >= 64 && p[1] <= 127) return true // CGNAT 100.64/10
+    if (p[0] === 192 && p[1] === 0 && p[2] === 2) return true // TEST-NET
+    if (p[0] === 198 && p[1] === 51 && p[2] === 100) return true
+    if (p[0] === 203 && p[1] === 0 && p[2] === 113) return true
+    if (p[0] >= 224) return true // 组播/保留/E 类
+    return false
+  }
+  if (net.isIPv6(ip)) {
+    const u = ip.toLowerCase()
+    if (u === '::1') return true
+    if (u.startsWith('fe80')) return true
+    if (u.startsWith('fc') || u.startsWith('fd')) return true
+    if (u.startsWith('::ffff:')) return isPrivateIp(u.replace('::ffff:', '')) // IPv4-mapped
+    if (u.startsWith('::')) return true // 未指定/保留
+    return false
+  }
+  return true // 无法识别一律按私网拒绝
+}
+
+// 整改（安全 F-07）：send-webhook SSRF 防护。
+// 原实现仅对主机名做前缀正则，可被十进制/十六进制/八进制 IP 字面量
+// （如 2130706433=127.0.0.1、0x7f000001）以及解析到内网的域名绕过。
+// 现解析目标真实 IP（含 IP 字面量归一化 + DNS 解析）后逐 IP 判定私网。
+async function isPublicHttpUrl(raw) {
+  let u
+  try { u = new URL(String(raw)) } catch (e) { return false }
+  if (u.protocol !== 'http:' && u.protocol !== 'https:') return false
+  const host = u.hostname.toLowerCase()
+  // 1) IP 字面量（含十进制/十六进制/八进制编码）
+  const literal = ipLiteralToDotted(host)
+  if (literal) return !isPrivateIp(literal)
+  // 2) 标准点分 IPv4 / 标准 IPv6 字面量
+  if (net.isIP(host)) return !isPrivateIp(host)
+  // 3) 域名：解析全部记录，任一为私网即拒绝（覆盖 DNS 重绑定 / 内网域名）
+  try {
+    const addrs = await dns.lookup(host, { all: true })
+    if (!addrs.length) return false
+    for (const a of addrs) {
+      if (isPrivateIp(a.address)) return false
+    }
+    return true
+  } catch (e) {
+    return false
+  }
 }
 
 safeHandle('send-webhook', async (event, { url, payload }) => {
-  if (!isPublicHttpUrl(url)) {
+  if (!(await isPublicHttpUrl(url))) {
     debugLog('send-webhook rejected (non-public target): ' + url)
     return { success: false, error: 'Webhook 地址不被允许：仅支持公网 http/https 目标' }
   }
@@ -3696,4 +3931,66 @@ function stopPythonBackend() {
   debugLog('stopPythonBackend: disabled')
   // 如果需要启用Python后端，在这里实现停止逻辑
 }
+
+// ============================================================
+// P2–P7 全网设备统一纳管与数智机房可视化：IPC 通道注册
+// ------------------------------------------------------------
+// 放在文件末尾注册：此时所有既有 safeHandle 已登记完毕，registerMonitoringIpc
+// 内部的去重卫士能正确识别潜在通道冲突；子模块惰性加载，任一模块尚未落盘时
+// 只让对应通道返回「模块未就绪」，不影响主进程启动与其它既有功能。
+// ============================================================
+try {
+  registerMonitoringIpc({
+    safeHandle,
+    getMainWindow: () => mainWindow,
+    debugLog,
+    deviceScanner
+  })
+} catch (e) {
+  debugLog('registerMonitoringIpc error: ' + e.message)
+}
+
+// P6：把「告警级别」与「实时指标状态」合并进 3D 机柜着色入口。
+// 保留原 dc-rack-status 的按 device_id 聚合语义，额外叠加 device_metrics 最新状态，
+// 使无告警但 CPU/温度越限或离线的设备也能在 3D 场景变色。
+// 注：DataCenterView 侧会解包 .data（原实现误把 {success,data} 信封当 map 遍历，已修）。
+safeHandle('dc-rack-status-combined', async () => {
+  try {
+    const map = {}
+    const alerts = (alertDAO.findActive && alertDAO.findActive()) || []
+    for (const a of alerts) {
+      if (!a.device_id) continue
+      const lvl = a.level === 'critical' ? 'critical' : 'warning'
+      if (map[a.device_id] !== 'critical') map[a.device_id] = lvl
+    }
+    try {
+      const devices = deviceDAO.findAll({}) || []
+      const latests = metricDAO.getLatestMetrics(devices.map(d => d.id)) || {}
+      for (const [devId, row] of Object.entries(latests)) {
+        const lvl = toRackLevel(row && row.status)
+        if (lvl === 'critical') map[devId] = 'critical'
+        else if (lvl === 'warning' && map[devId] !== 'critical') map[devId] = 'warning'
+      }
+    } catch (e) { debugLog('dc-rack-status-combined metrics merge skipped: ' + e.message) }
+    return { success: true, data: map }
+  } catch (err) {
+    debugLog('dc-rack-status-combined error: ' + err.message)
+    return { success: false, data: {} }
+  }
+})
+
+// 应用退出前停止采集引擎与 UDP 接收器，避免定时器/句柄残留阻止进程退出
+app.on('before-quit', () => {
+  isQuitting = true
+  try {
+    const eng = require('./collectors/index.js')
+    if (eng && typeof eng.stop === 'function') eng.stop().catch(() => {})
+  } catch (e) { /* 引擎模块可能未安装，忽略 */ }
+  for (const rel of ['./collectors/channels/syslogReceiver.js', './collectors/channels/flowCollector.js']) {
+    try {
+      const m = require(rel)
+      if (m && typeof m.stop === 'function') m.stop()
+    } catch (e) { /* noop */ }
+  }
+})
 

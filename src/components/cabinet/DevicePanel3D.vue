@@ -441,7 +441,7 @@ watch(connections, () => refreshStates(), { deep: true })
 // 设备对象/运行状态变化 → 重建或刷新（CabinetsView 通过克隆设备对象触发更新）
 watch(() => props.device, (nv, ov) => {
   if (!nv) return
-  if (!ov || nv.id !== ov.id || (nv.u_height || nv.uSize) !== (ov.u_height || ov.uSize)) {
+  if (!ov || nv.id !== ov.id || (nv.u_height || nv.uSize) !== (ov.u_height || ov.uSize) || nv.vendor !== ov.vendor || nv.model !== ov.model) {
     rebuildModel()
   } else {
     refreshStates()

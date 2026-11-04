@@ -29,6 +29,9 @@ export const NOC_THEME = {
     offline: { color: '#f87171', glow: '0 0 8px #f87171' },
     warning: { color: '#f59e0b', glow: '0 0 8px #f59e0b' },
     error:   { color: '#ef4444', glow: '0 0 8px #ef4444' },
+    // alert/maintenance 由 resolveDeviceStatus 归一产生，原色表缺失会静默回退为 unknown 灰
+    alert:       { color: '#ef4444', glow: '0 0 8px #ef4444' },
+    maintenance: { color: '#60a5fa', glow: '0 0 8px #60a5fa' },
     unknown: { color: '#94a3b8', glow: 'none' }
   },
 

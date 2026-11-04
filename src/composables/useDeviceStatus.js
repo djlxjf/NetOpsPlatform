@@ -1,6 +1,7 @@
 import { ref, onUnmounted } from 'vue'
 import { useDeviceStore, useCabinetStore } from '../stores'
 import { ElNotification } from 'element-plus'
+import { Capacitor } from '@capacitor/core'
 import logger from '../utils/logger'
 
 // 全局单例状态
@@ -61,8 +62,14 @@ async function pingDevice(device) {
 }
 
 // Web 环境 fallback ping（HTTP 端口探测）
+// 安全说明：Android 端应用网络策略（network_security_config）默认禁止明文 HTTP，
+// 此处对 http:// 设备的探测会被系统静默拦截。捕获该情形并给出可读提示（一次性），
+// 避免用户误以为设备离线却无任何说明；不全局放开明文，安全优先。
+let androidCleartextWarned = false
 async function webFallbackPing(ip) {
   const ports = [80, 443, 22, 23, 161]
+  const isAndroidNative =
+    Capacitor && Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android'
   for (const port of ports) {
     try {
       const controller = new AbortController()
@@ -78,6 +85,17 @@ async function webFallbackPing(ip) {
     } catch {
       continue
     }
+  }
+  // 全部端口探测失败：Android 原生端目标为 http 时几乎可以确定是被明文策略拦截。
+  if (isAndroidNative && !androidCleartextWarned) {
+    androidCleartextWarned = true
+    ElNotification({
+      title: 'Android 设备状态探测受限',
+      message:
+        '当前应用网络策略禁止明文 HTTP，无法探测 http:// 设备状态（设备将显示离线）。请改用 HTTPS 设备页，或在桌面端查看；如需内网 http 探测，请确认设备已启用 HTTPS。',
+      type: 'warning',
+      duration: 8000
+    })
   }
   return false
 }
@@ -253,7 +271,9 @@ export async function refreshDeviceStatus() {
 
   await checkAllDevices()
 
-  // 重启定时器（5 秒持续 ping）
+  // 重启定时器（5 秒持续 ping）；先清掉可能由并发 refresh 已建立的旧定时器，
+  // 避免句柄被覆盖后旧 interval 永远无法被 stopDeviceStatusMonitor 清除（定时器泄漏）
+  if (monitorTimer) clearInterval(monitorTimer)
   monitorTimer = setInterval(() => {
     checkAllDevices()
   }, MONITOR_INTERVAL)
@@ -271,7 +291,16 @@ export async function refreshDeviceStatus() {
 export function restoreDeviceStatus() {
   const persisted = loadPersistedStatus()
   const deviceStore = useDeviceStore()
-  if (Object.keys(persisted).length > 0) {
-    deviceStore.batchSetStatus(persisted)
+  if (Object.keys(persisted).length === 0) return
+  // 机柜内已上架设备状态由用户手动控制，不恢复持久化状态（与扫描路径、定时监测保持一致）
+  const cabinetMountedIds = getCabinetMountedDeviceIds()
+  const filteredPersisted = {}
+  Object.entries(persisted).forEach(([id, status]) => {
+    if (!cabinetMountedIds.has(String(id))) {
+      filteredPersisted[id] = status
+    }
+  })
+  if (Object.keys(filteredPersisted).length > 0) {
+    deviceStore.batchSetStatus(filteredPersisted)
   }
 }

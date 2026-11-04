@@ -110,7 +110,13 @@ function main() {
   
   // 7. 推送到远程仓库
   logSection('推送到远程仓库');
-  if (!execute('git push origin main')) {
+  let currentBranch = 'main';
+  try {
+    currentBranch = (execSync('git rev-parse --abbrev-ref HEAD', { encoding: 'utf-8' }).trim()) || 'main';
+  } catch (e) {
+    log('⚠️  无法获取当前分支，回退使用 main', 'yellow');
+  }
+  if (!execute(`git push origin ${currentBranch}`)) {
     log('❌ 推送失败', 'red');
     process.exit(1);
   }

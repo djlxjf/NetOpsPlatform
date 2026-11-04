@@ -76,7 +76,11 @@ class DatabaseManager {
         location TEXT,
         rack_id TEXT,
         rack_position INTEGER,
+        dc_rack_id TEXT,
+        dc_u_start INTEGER,
+        dc_u_size INTEGER,
         description TEXT,
+        project_id TEXT,
         credentials TEXT,
         created_at TEXT DEFAULT CURRENT_TIMESTAMP,
         updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
@@ -370,10 +374,114 @@ class DatabaseManager {
       CREATE INDEX IF NOT EXISTS idx_ingest_env_room ON ingest_env(room_id);
       CREATE INDEX IF NOT EXISTS idx_ingest_energy_type ON ingest_energy(energy_type);
       CREATE INDEX IF NOT EXISTS idx_ingest_source_enabled ON ingest_sources(enabled);
+
+      -- ============ 设备实时指标 / 端口统计 / 降采样（P1：全网设备统一纳管与数智机房联动） ============
+      -- 时间戳一律由采集端生成本地时区 ISO-8601（无时区偏移后缀），规避工程已踩过的 UTC 8 小时偏移缺陷。
+      CREATE TABLE IF NOT EXISTS device_metrics (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        device_id TEXT NOT NULL,
+        ts TEXT NOT NULL,
+        online INTEGER DEFAULT 1,
+        cpu_pct REAL,
+        mem_pct REAL,
+        mem_used REAL,
+        mem_total REAL,
+        temp_c REAL,
+        status TEXT DEFAULT 'online',
+        created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (device_id) REFERENCES devices(id) ON DELETE CASCADE
+      );
+
+      CREATE TABLE IF NOT EXISTS port_stats (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        device_id TEXT NOT NULL,
+        ts TEXT NOT NULL,
+        if_index INTEGER,
+        if_name TEXT,
+        oper_status TEXT,
+        speed_bps REAL,
+        in_octets REAL,
+        out_octets REAL,
+        in_rate_bps REAL,
+        out_rate_bps REAL,
+        created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (device_id) REFERENCES devices(id) ON DELETE CASCADE
+      );
+
+      CREATE TABLE IF NOT EXISTS metric_rollups (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        device_id TEXT NOT NULL,
+        bucket TEXT NOT NULL,
+        bucket_start TEXT NOT NULL,
+        metric TEXT NOT NULL,
+        min_val REAL,
+        max_val REAL,
+        avg_val REAL,
+        count INTEGER DEFAULT 1,
+        created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+        UNIQUE(device_id, bucket, bucket_start, metric)
+      );
+
+      CREATE TABLE IF NOT EXISTS syslog_events (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        ts TEXT NOT NULL,
+        received_at TEXT NOT NULL,
+        source_ip TEXT,
+        device_id TEXT,
+        facility TEXT,
+        severity TEXT,
+        message TEXT,
+        created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (device_id) REFERENCES devices(id) ON DELETE CASCADE
+      );
+
+      CREATE TABLE IF NOT EXISTS flow_summary (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        bucket_start TEXT NOT NULL,
+        device_id TEXT,
+        src_ip TEXT,
+        dst_ip TEXT,
+        src_port INTEGER,
+        dst_port INTEGER,
+        protocol TEXT,
+        bytes REAL,
+        packets REAL,
+        created_at TEXT DEFAULT CURRENT_TIMESTAMP
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_device_metrics_device_ts ON device_metrics(device_id, ts);
+      CREATE INDEX IF NOT EXISTS idx_port_stats_device_ts ON port_stats(device_id, if_name, ts);
+      CREATE INDEX IF NOT EXISTS idx_metric_rollups_device_bucket ON metric_rollups(device_id, bucket, bucket_start);
+      CREATE INDEX IF NOT EXISTS idx_syslog_events_device_ts ON syslog_events(device_id, ts);
+      CREATE INDEX IF NOT EXISTS idx_syslog_events_received ON syslog_events(received_at);
+      CREATE INDEX IF NOT EXISTS idx_flow_summary_bucket ON flow_summary(bucket_start);
     `
 
     this.db.exec(createTablesSQL)
+    // 确保多项目隔离所需的 project_id 列存在：
+    // CREATE TABLE IF NOT EXISTS 不会给已存在的旧表追加列，故此处幂等补齐（兼容历史库）。
+    this._ensureColumn('devices', 'project_id', 'TEXT')
+    this._ensureColumn('cabinets', 'project_id', 'TEXT')
     console.log('✅ 数据库表结构已初始化')
+  }
+
+  /**
+   * 幂等地为已存在的表追加列（兼容旧库）。
+   * SQLite 不支持 "ADD COLUMN IF NOT EXISTS"，故先 PRAGMA 探测，缺失才 ALTER。
+   * @param {string} table
+   * @param {string} column
+   * @param {string} type
+   */
+  _ensureColumn(table, column, type) {
+    try {
+      const cols = this.db.prepare(`PRAGMA table_info(${table})`).all()
+      if (!cols.some(c => c.name === column)) {
+        this.db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`)
+        console.log(`✅ 已为 ${table} 追加列 ${column}`)
+      }
+    } catch (e) {
+      console.warn(`[db] 确保列 ${table}.${column} 失败:`, e.message)
+    }
   }
 
   /**
@@ -434,6 +542,13 @@ class DatabaseManager {
   }
 
   /**
+   * 获取数据库实例（getDb 别名，兼容 topologyDAO/configDAO 等旧调用）
+   */
+  getDb() {
+    return this.getDatabase()
+  }
+
+  /**
    * 关闭数据库连接
    */
   close() {
@@ -446,13 +561,19 @@ class DatabaseManager {
 
   /**
    * 备份数据库
+   * better-sqlite3 的 db.backup() 返回 Promise，需正确返回/捕获，
+   * 否则备份失败会被静默吞掉。
    */
   backup(backupPath) {
     if (!this.db) {
       throw new Error('数据库未初始化')
     }
-    this.db.backup(backupPath)
-    console.log(`✅ 数据库已备份到: ${backupPath}`)
+    return this.db.backup(backupPath)
+      .then(() => console.log(`✅ 数据库已备份到: ${backupPath}`))
+      .catch(err => {
+        console.error('❌ 数据库备份失败:', err)
+        throw err
+      })
   }
 }
 

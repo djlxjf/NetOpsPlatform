@@ -72,6 +72,10 @@ export async function initDatacenter(rootEl, plan, opts) {
   // 调试出口：供自动化验证脚本读取场景状态（无副作用，可安全保留）
   window.__dcApp = app;
   await app._boot(plan);
+  // 告警联动（onDcAlert / getRackStatus）由宿主 DataCenterView 经 window.electronAPI
+  // 订阅后直接接入 dcApp.racks（setAlert / applyStatusMap），不经由 ports 注入。
+  // 此前的 ports.getRackStatus/onDcAlert 消费分支因无任何调用方传入该端口已删除，
+  // 避免与宿主层重复订阅导致 3D 告警被双重应用。
   return app;
 }
 
@@ -124,7 +128,7 @@ function _createApp(rootEl) {
   // 消除 persistIfValid 即时写导致的写入风暴。
   let _persistTimer = null;
   const doPersistSave = async () => {
-    return savePlan(DEFAULT_ROOM_ID, { ...roomDims }, app.wallLayout, app.racks.toPlain(), app.locked, null, SEED_CONTENT_VERSION, eng);
+    return savePlan(DEFAULT_ROOM_ID, { ...roomDims }, app.wallLayout, app.racks.toPlain(), app.locked, null, SEED_CONTENT_VERSION, eng, app._userPlan);
   };
 
   const app = {
@@ -147,6 +151,11 @@ function _createApp(rootEl) {
       let wallLayout = (saved && saved.walls) || defaultWallLayout();
       syncWallsToRoom(wallLayout, roomDims);
       let locked = (saved && saved.locked) || false; // 完成摆放后锁定布局
+      // userPlan：true = 当前方案为用户规划成果（非首次打开的预设展示机房）。
+      // 缺省 false → 视为预设展示态，进入规划模式会清空预设设备从空白机房开始。
+      app._userPlan = !!(saved && saved.userPlan);
+      app._planClearing = false; // 进入规划清空预设时的守卫，屏蔽 markUserPlan
+      app.onPlanSync = null;     // Vue 侧注入：规划成果变更时同步机柜管理界面
 
       // 整改 G-PWR-01：工程配置（五域量化入口）；存档优先，缺省字段用默认值补齐
       eng = engDefaults();
@@ -169,7 +178,7 @@ function _createApp(rootEl) {
       racks.setWalls(() => wallLayout, () => roomDims);
       // 撤销/重做：阶段④的安全网。按钮可用态由栈变化事件驱动，
       // 不在渲染循环里轮询（每帧比较一个计数器足矣，见 syncUndoUI）。
-      racks.onHistoryChange = () => app.syncUndoUI();
+      racks.onHistoryChange = () => { app.syncUndoUI(); app.markUserPlan(); };
       // T17：3D 机柜选中 → 回调宿主（Vue 侧据此高亮 2D 告警/定位）
       racks.onSelect = (r) => { if (typeof app.onRackSelect === 'function') app.onRackSelect(r ? r.id : null); };
       // 柜门自动关闭：用户开启柜门后，若 60 秒内没有任何操作则自动关门。
@@ -196,7 +205,7 @@ function _createApp(rootEl) {
       let initialRacks = [];
       const savedRacks = saved && Array.isArray(saved.racks) ? saved.racks : null;
       const savedVersion = saved && Number(saved.seedVersion) || 0;
-      const isStaleEmptyRoom = (!saved || savedRacks.length === 0) && savedVersion < SEED_CONTENT_VERSION;
+      const isStaleEmptyRoom = (!saved || (savedRacks || []).length === 0) && savedVersion < SEED_CONTENT_VERSION;
       if (isStaleEmptyRoom) initialRacks = seedDefaultDataCenter(roomDims);
       else if (savedRacks) initialRacks = savedRacks;
       racks.loadFrom(initialRacks);
@@ -738,7 +747,8 @@ function _createApp(rootEl) {
         app.ui.showInfo(null); // 退出 3D 详情时同步收起检查器面板
         if (app.stage === 4) $('equip-tools').classList.remove('hidden');
       };
-      $('detail-back').addEventListener('click', onDetailBack);
+      const detailBack = $('detail-back');
+      if (detailBack) detailBack.addEventListener('click', onDetailBack);
 
       Object.assign(app, { ui, detail, detailBar });
       // 详情工具条显隐 / 窗口尺寸变化都会改变让位高度，统一在 resize 时重测
@@ -850,16 +860,20 @@ function _createApp(rootEl) {
         // 摆放完成（锁定）→ 自动收起工作流导航，把视野让给 3D 场景
         if (app.locked && app.setRailCollapsed) app.setRailCollapsed(true);
       };
-      lockBtn.addEventListener('click', onLock);
+      if (lockBtn) lockBtn.addEventListener('click', onLock);
 
-      $('stepper').querySelectorAll('[data-stage]').forEach((b) => {
+      const stepper = $('stepper');
+      if (stepper) stepper.querySelectorAll('[data-stage]').forEach((b) => {
         b.addEventListener('click', () => app.setStage(Number(b.dataset.stage)));
       });
     },
 
     // P1-3-F/G：仅校验布局是否合法（返回布尔），不再即时写盘；
     // 保存动作委托给 schedulePersist（节流）/ flushPersist（强制）。
-    async persistIfValid() {
+    // 注意：本函数为同步纯计算，返回布尔。此前误加 async 使其返回 Promise，
+    // 而调用点 `if(!this.persistIfValid())` 把 Promise 当布尔、`!Promise` 恒为 false，
+    // 导致墙布局合法性校验从未生效、非法布局照常落盘（清单 8.2 #1 / P0-2）。
+    persistIfValid() {
       return ['back', 'left', 'front', 'right']
         .every((k) => validateWall(app.wallLayout[k]).length === 0);
     },
@@ -899,7 +913,8 @@ function _createApp(rootEl) {
       lockBtn.textContent = app.locked ? '解锁编辑' : '锁定布局';
       lockBtn.classList.toggle('active', app.locked);
       [app.dimW, app.dimD, app.dimH].forEach((i) => { i.disabled = app.locked; });
-      $('equip-tools').querySelectorAll('button').forEach((b) => { b.disabled = app.locked; });
+      const equipTools = $('equip-tools');
+      if (equipTools) equipTools.querySelectorAll('button').forEach((b) => { b.disabled = app.locked; });
       ['wp-add-door', 'wp-add-window', 'wp-delete'].forEach((id) => {
         const b = $(id);
         if (b) b.disabled = app.locked || (id === 'wp-delete' && !editor.selectedId);
@@ -947,6 +962,15 @@ function _createApp(rootEl) {
         if (k === 'z' && !e.shiftKey) { e.preventDefault(); run('undo'); }
         else if ((k === 'z' && e.shiftKey) || k === 'y') { e.preventDefault(); run('redo'); }
       });
+      // 兑现 tool-shell 顶栏「保存（Ctrl+S）」承诺：触发与 tb-save 完全一致的
+      // flushPersist + 结果反馈，并阻止浏览器默认的「网页另存为」对话框。
+      onWin('keydown', (e) => {
+        if (isTyping(e) || !(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== 's') return;
+        e.preventDefault();
+        const sb = $('tb-save');
+        if (sb) sb.click();
+        else app.schedulePersist();
+      });
       app.syncUndoUI();
     },
 
@@ -980,6 +1004,63 @@ function _createApp(rootEl) {
         || c.startsWith('G-SEC') || c.startsWith('G-CAB')) return 3;
       return 1;
     },
+
+    // =======================================================================
+    // 规划成果标记 + 机柜管理数据（供机架管理界面同步展示）
+    // =======================================================================
+
+    /**
+     * 标记当前方案为用户规划成果，并触发管理界面同步与自动保存。
+     * 仅在真实编辑（摆放/移动/删除机柜、改尺寸、改墙体）时被调用；
+     * 进入规划清空预设时通过 _planClearing 守卫屏蔽，避免误标。
+     */
+    markUserPlan() {
+      if (app._planClearing) return;
+      app._userPlan = true;
+      // 同步到机架管理界面（机柜名称 + 位置），并防抖落盘（含 userPlan 标记）
+      if (typeof app.onPlanSync === 'function') app.onPlanSync();
+      if (typeof app.schedulePersist === 'function') app.schedulePersist();
+    },
+
+    /**
+     * 机柜在机房中的行列位置标签（供机柜管理界面展示「位置信息」）。
+     * 服务器机柜按 X 聚类为「排」、排内按 Z 排序为「列」；其余类型给出世界坐标。
+     */
+    rackPositionLabel(r) {
+      if (!r) return '';
+      const w = roomDims.width, d = roomDims.depth;
+      if (r.type === 'server') {
+        const EPS = 0.35;
+        const servers = app.racks.racks.filter((o) => o.type === 'server');
+        const uniqRows = [...new Set(servers.map((o) => Math.round(o.x / EPS)))]
+          .sort((a, b) => a - b);
+        const rowNum = uniqRows.indexOf(Math.round(r.x / EPS)) + 1;
+        const sameRow = servers.filter((o) => Math.abs(o.x - r.x) < EPS).sort((a, b) => a.z - b.z);
+        const colNum = sameRow.findIndex((o) => o.id === r.id) + 1;
+        return `第${rowNum}排 第${colNum}列（X ${Number(r.x).toFixed(1)} / Z ${Number(r.z).toFixed(1)} m）`;
+      }
+      return `X ${Number(r.x).toFixed(1)} / Z ${Number(r.z).toFixed(1)} m`;
+    },
+
+    /**
+     * 机柜管理列表快照：id + 名称 + 类型 + 位置 + 关键监控字段。
+     * Vue 侧（机柜管理界面）据此同步展示规划结果中的机柜名称与位置信息。
+     */
+    rackManagementList() {
+      return (app.racks.racks || []).map((r) => ({
+        id: r.id,
+        name: r.name || r.id,
+        type: r.type,
+        typeLabel: (typeof TYPE_LABEL !== 'undefined' ? TYPE_LABEL[r.type] : null) || r.type,
+        x: +Number(r.x).toFixed(2),
+        z: +Number(r.z).toFixed(2),
+        position: app.rackPositionLabel(r),
+        status: r.status,
+        temp: r.temp,
+        power: r.power,
+      }));
+    },
+
 
     setStage(n, skipGate = false) {
       // 整改 G-PWR-01 验收③：存在 error 级工程校验（如未选机房等级）禁止进入设备摆放阶段。
@@ -1244,6 +1325,15 @@ function _createApp(rootEl) {
     // （复用阶段4已有的「点击机柜→详情」「悬停提示」逻辑，而拖拽/摆放/键盘删除均被
     // locked 拦截），从而在默认入口即可 inspection 而不误改机房。规划模式则恢复阶段1。
     setInspectMode(on) {
+      // 进入规划模式（on=false）且当前仍为预设展示态（userPlan=false）：
+      // 清空所有预设机柜 / 空调 / 设备，让用户从空白机房开始规划。
+      // 已完成规划（userPlan=true）或处于监控只读态时不清空，保留用户成果。
+      if (!on && !app._userPlan) {
+        app._planClearing = true;
+        app.racks.clearAll();
+        app._planClearing = false;
+        if (typeof app.onPlanSync === 'function') app.onPlanSync();
+      }
       app.locked = !!on;
       // 人物与模式联动：监控/巡检态按需加载并自动巡逻；规划态隐藏并停止走动
       // （用户要求：机房规划中不需要人物走动）
@@ -1330,7 +1420,7 @@ function _createApp(rootEl) {
     },
 
     // =======================================================================
-    // 阶段1：平面绘制（房间边缘拖拽 + 数值输入）
+    // 阶段1：平面绘制（机房尺寸仅由数值输入框修改；房间边缘拖拽拉伸已移除）
     // =======================================================================
       // =====================================================================
       // 整改：工程配置面板（五域量化入口）。机房等级为联动根（G-PWR-01），
@@ -1438,10 +1528,10 @@ function _createApp(rootEl) {
         const rows = issues.map((it) => {
           const cls = it.level === 'error' ? 'val-err' : (it.level === 'warn' ? 'val-warn' : 'val-info');
           const tag = it.level === 'error' ? '🔴' : (it.level === 'warn' ? '🟠' : '🔵');
-          return `<div class="val-row ${cls}" data-jump="${jump(it.code)}" data-code="${it.code}" title="点击跳转到对应步骤">
+          return `<div class="val-row ${cls}" data-jump="${jump(it.code)}" data-code="${escAttr(it.code)}" title="点击跳转到对应步骤">
             <span class="val-tag">${tag}</span>
             <span class="val-code">${it.code}</span>
-            <span class="val-msg">${it.msg}</span>
+            <span class="val-msg">${escHtml(it.msg)}</span>
           </div>`;
         }).join('');
         // 合规检查清单（GB 逐条：自动核验 + 人工确认）
@@ -1449,10 +1539,10 @@ function _createApp(rootEl) {
         const compRows = comp.map((c) => {
           const icon = c.state === 'error' ? '🔴' : c.state === 'warn' ? '🟠' : c.state === 'info' ? '🔵' : c.state === 'manual' ? '✅' : '⬜';
           const st = c.state === 'error' ? '未通过' : (c.state === 'warn' || c.state === 'info') ? '提示' : c.state === 'manual' ? '已确认' : '待核验';
-          return `<div class="comp-row ${c.state}" data-code="${c.code}">
+          return `<div class="comp-row ${c.state}" data-code="${escAttr(c.code)}">
             <span class="comp-icon">${icon}</span>
             <span class="comp-cat">${c.cat}</span>
-            <span class="comp-text">${c.text}${c.msg ? '<em>— ' + c.msg + '</em>' : ''}</span>
+            <span class="comp-text">${escHtml(c.text)}${c.msg ? '<em>— ' + escHtml(c.msg) + '</em>' : ''}</span>
             <span class="comp-st">${st}</span>
             <label class="comp-chk" title="人工确认该条"><input type="checkbox" data-comp="${c.code}" ${c.done ? 'checked' : ''}></label>
           </div>`;
@@ -1633,6 +1723,7 @@ function _createApp(rootEl) {
         roomDims.depth = Math.max(ROOM_MIN, Math.min(ROOM_MAX, Number(dimD.value) || roomDims.depth));
         roomDims.height = Math.max(2.5, Math.min(ROOM_MAX, Number(dimH.value) || roomDims.height));
         app.applyRoomResize();
+        app.markUserPlan(); // 房间尺寸变更属规划动作，标记为用户规划成果
       }));
 
       // 机房尺寸面板可收折（整改：同源于辅助区登记 #aux-panel）。
@@ -1670,7 +1761,7 @@ function _createApp(rootEl) {
     },
 
     /**
-     * 房间尺寸变更的合帧调度（拖拽边框专用）。
+     * 房间尺寸变更的合帧调度（数值输入 / 载入存档复用；房间边缘拖拽已移除）。
      * roomDims 已在 pointermove 里立即更新（数值面板/后续判定都读它），
      * 只有重建动作推迟到下一帧；同一帧内的多次移动只重建一次。
      * 鼠标抬起时若仍有排队帧，它会用最新 roomDims 执行，结果必然收敛。
@@ -1754,10 +1845,11 @@ function _createApp(rootEl) {
         applyAuxCollapsed(stored === null ? narrow : stored === '1');
       }
 
-      const editor = new WallEditor($('wall-canvas'), {
+      const wallCanvas = $('wall-canvas');
+      const editor = wallCanvas ? new WallEditor(wallCanvas, {
         onChange: () => app.onWallEdit(),
         onSelect: () => app.showOpeningProps(),
-      });
+      }) : null;
 
       Object.assign(app, {
         WALL_NAMES, wpTabs, wpLength, wpHeight, wpThickness,
@@ -1882,7 +1974,14 @@ function _createApp(rootEl) {
                   throw new Error('rack 的 x/z/rotationY 必须为有限数字');
                 }
                 if (typeof rk.status !== 'string') throw new Error('rack.status 必须为字符串');
+                if (rk.id !== undefined && !ID_RE.test(String(rk.id))) throw new Error('rack.id 格式非法');
                 if (rk.devices !== undefined && !Array.isArray(rk.devices)) throw new Error('rack.devices 必须为数组');
+                if (Array.isArray(rk.devices)) {
+                  for (const dv of rk.devices) {
+                    if (!dv || typeof dv !== 'object') throw new Error('device 必须为对象');
+                    if (dv.st !== undefined && typeof dv.st !== 'string') throw new Error('device.st 必须为字符串');
+                  }
+                }
               }
               app.racks.loadFrom(data.racks);
             }
@@ -2006,6 +2105,7 @@ function _createApp(rootEl) {
       app.showOpeningProps();
       app.refreshWallStatus();
       if (!app.wpSave.disabled) app.room.rebuild(app.wallLayout, roomDims); // 仅合法布局同步 3D
+      app.markUserPlan(); // 墙体编辑属规划动作，标记为用户规划成果
     },
 
     syncDimInputsWall() {
@@ -2074,17 +2174,20 @@ function _createApp(rootEl) {
           : next === 'col2' ? '连续摆放：点击地面空位放置两列机柜，含冷热通道（Esc 或再点按钮退出）'
           : '已退出连续摆放');
       };
-      $('place-col1').addEventListener('click', () => {
+      const placeCol1 = $('place-col1');
+      if (placeCol1) placeCol1.addEventListener('click', () => {
         if (app.locked) { app.ui.toast('布局已锁定，请先解锁', 'warn'); return; }
         setPlacementMode('col1');
       });
-      $('place-col2').addEventListener('click', () => {
+      const placeCol2 = $('place-col2');
+      if (placeCol2) placeCol2.addEventListener('click', () => {
         if (app.locked) { app.ui.toast('布局已锁定，请先解锁', 'warn'); return; }
         setPlacementMode('col2');
       });
       // 全选：与 Ctrl+A 同一入口（工具坞里给一个可发现的按钮，
       // 键盘流走快捷键）。批量删/转/移都以选集为目标。
-      $('select-all').addEventListener('click', () => {
+      const selectAllBtn = $('select-all');
+      if (selectAllBtn) selectAllBtn.addEventListener('click', () => {
         if (app.locked) { app.ui.toast('布局已锁定，请先解锁', 'warn'); return; }
         const n = app.racks.selectAll();
         app._showSelInfo();
@@ -2203,7 +2306,7 @@ function _createApp(rootEl) {
     },
 
     // =======================================================================
-    // 统一指针交互：房间边缘拖拽 / 设备拖拽 / 点选
+    // 统一指针交互：设备拖拽 / 点选（房间边缘拖拽拉伸已移除）
     // =======================================================================
     _initPointer() {
       const canvas = app.sm.renderer.domElement;
@@ -2242,14 +2345,9 @@ function _createApp(rootEl) {
           return;
         }
         if (e.button !== 0 || app.detail.active) return;
-        if (app.stage === 1 && !app.locked) {
-          const p = app.sm.rayPoint(e.clientX, e.clientY, app.floorPlane);
-          const edge = p && app.pickRoomEdge(p);
-          if (edge) {
-            drag = { kind: 'room', edge };
-            app.sm.controls.enabled = false;
-          }
-        } else if (app.stage === 4 && !app.placementMode && !app.locked) {
+        // 墙面拉伸拖拽已按需求移除：规划阶段（stage 1）不再响应房间边缘拾取，
+        // 机房尺寸只能通过数值输入框（dimW/dimD/dimH）修改，墙面长度不随鼠标改变。
+        if (app.stage === 4 && !app.placementMode && !app.locked) {
           const hits = app.sm.pick(app.racks.bodies(), e.clientX, e.clientY);
           const rack = app.racks.fromIntersection(hits[0]);
           if (rack) {
@@ -2304,20 +2402,6 @@ function _createApp(rootEl) {
         } else if (app.avatar && app.avatar._hovered) {
           app.avatar.setHovered(false);
         }
-        if (drag && drag.kind === 'room') {
-          const p = app.sm.rayPoint(e.clientX, e.clientY, app.floorPlane);
-          if (!p) return;
-          if (drag.edge === 'e' || drag.edge === 'w') {
-            roomDims.width = Math.max(ROOM_MIN, Math.min(ROOM_MAX, 2 * Math.abs(p.x)));
-          } else {
-            roomDims.depth = Math.max(ROOM_MIN, Math.min(ROOM_MAX, 2 * Math.abs(p.z)));
-          }
-          // 合帧：applyRoomResize 是全量重建（4 面墙体挤出 + 地砖阵列 + 全柜
-          // 钳回与分离），而 pointermove 在拖拽时每秒可触发上百次。此前逐事件
-          // 同步执行，拖动房间边框明显掉帧；改为一帧最多一次，视觉无差别。
-          app._scheduleRoomResize();
-          return;
-        }
         if (drag && drag.kind === 'rack') {
           const p = app.sm.rayPoint(e.clientX, e.clientY, app.floorPlane);
           if (!p) return;
@@ -2352,18 +2436,13 @@ function _createApp(rootEl) {
           return;
         }
         if (!inCanvas(e)) return;
-        if (app.stage === 1 && !app.locked) {
-          // 悬停边缘提示可拖拽
-          const p = app.sm.rayPoint(e.clientX, e.clientY, app.floorPlane);
-          const edge = p && app.pickRoomEdge(p);
-          canvas.style.cursor = edge === 'e' || edge === 'w' ? 'ew-resize'
-            : edge === 's' || edge === 'n' ? 'ns-resize' : '';
-        } else if (app.stage === 4 || app.locked) {
+        // 墙面拉伸拖拽已移除：规划阶段不再显示房间边缘的伸缩光标提示。
+        if (app.stage === 4 || app.locked) {
           const hits = app.sm.pick(app.racks.bodies(), e.clientX, e.clientY);
           const rack = app.racks.fromIntersection(hits[0]);
           app.racks.setHovered(rack);
           if (rack) {
-            app.ui.showTooltip(`${rack.id} · ${TYPE_LABEL[rack.type]} · ${STATUS_LABEL[rack.status]}`, e.clientX + 14, e.clientY + 14);
+            app.ui.showTooltip(`${rack.id} · ${TYPE_LABEL[rack.type]} · ${STATUS_LABEL[app.racks.demoStatusOf(rack)]}`, e.clientX + 14, e.clientY + 14);
           } else {
             app.ui.hideTooltip();
           }
@@ -2627,6 +2706,9 @@ function _createApp(rootEl) {
     // 销毁：解绑全部 window 监听，释放 UI / 编辑器 / 详情视图 / WebGL 场景
     // =======================================================================
     dispose() {
+      // 取消挂起的防抖保存定时器：销毁后若其触发会读已释放实例状态并写盘一次
+      // （flushPersist 仅在布局合法时调用，非法时定时器不会被清，必须在此兜底）
+      if (_persistTimer) { clearTimeout(_persistTimer); _persistTimer = null; }
       // 卸载前先持久化一次有效布局，避免用户直接切页丢失
       try {
         // flushPersist 内部 await IPC，切页时可能来不及完成；
@@ -2634,7 +2716,7 @@ function _createApp(rootEl) {
         const valid = ['back', 'left', 'front', 'right']
           .every((k) => validateWall(this.wallLayout[k]).length === 0);
         if (valid) {
-          savePlanSync(DEFAULT_ROOM_ID, { ...roomDims }, this.wallLayout, this.racks.toPlain(), this.locked, SEED_CONTENT_VERSION, eng);
+          savePlanSync(DEFAULT_ROOM_ID, { ...roomDims }, this.wallLayout, this.racks.toPlain(), this.locked, SEED_CONTENT_VERSION, eng, this._userPlan);
           this.flushPersist().catch(() => {}); // 强制立即落盘（取消防抖），确保 Electron(SQLite) 侧落库
         }
       } catch { /* 忽略：销毁阶段不因持久化失败而中断 */ }

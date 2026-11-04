@@ -25,6 +25,13 @@ const routes = [
     meta: { title: '设备管理', icon: 'Server', requiresAuth: true }
   },
   {
+    // P4/P5：全网设备统一纳管 —— 采集引擎控制、实时监控、发现纳管、OID 诊断、扩展通道
+    path: '/monitor-center',
+    name: 'MonitorCenter',
+    component: () => import('../views/monitor/MonitorCenterView.vue'),
+    meta: { title: '全网监控', icon: 'TrendCharts', requiresAuth: true }
+  },
+  {
     path: '/cabinets',
     name: 'Cabinets',
     component: () => import('../views/cabinets/CabinetsView.vue'),
@@ -86,6 +93,13 @@ const routes = [
     name: 'About',
     component: () => import('../views/AboutView.vue'),
     meta: { title: '关于 / 支持', icon: 'InfoFilled', requiresAuth: true }
+  },
+  {
+    // 全局兜底路由：避免访问未定义路径时得到无匹配组件的空白页
+    path: '/:pathMatch(.*)*',
+    name: 'NotFound',
+    component: { template: '<div style="padding:48px;text-align:center;color:#888">404 - 页面不存在</div>' },
+    meta: { title: '页面不存在', requiresAuth: false }
   },
 ]
 

@@ -23,6 +23,10 @@ class ShortcutManager {
     // 注册默认的快捷键
     this.registerDefaults()
     
+    // 6.7 修复：自定义快捷键必须在默认注册之后应用，否则会被默认值静默覆盖，
+    // 导致「改键当次生效、重启即失」。
+    this.applyCustomShortcuts()
+    
     // 开始监听键盘事件
     this.startListening()
     
@@ -145,15 +149,23 @@ class ShortcutManager {
   startListening() {
     if (this.isListening) return
     
-    document.addEventListener('keydown', (e) => {
+    // 6.7 发现：原使用匿名箭头函数注册，stopListening 无法移除（成为空函数）；
+    // 改为保存具名引用并在 stopListening 中正确卸载。
+    this._keydownHandler = (e) => {
       // 检查是否在输入框中
-      const tag = e.target.tagName.toLowerCase()
+      const tag = e.target && e.target.tagName ? e.target.tagName.toLowerCase() : ''
       if (tag === 'input' || tag === 'textarea' || tag === 'select') {
+        return
+      }
+      // 6.7 发现：原过滤未覆盖 contenteditable 富文本区，
+      // 导致富文本框内按 Delete/F1 误触发全局动作。
+      if (e.target && e.target.isContentEditable) {
         return
       }
       
       this.trigger(e)
-    })
+    }
+    document.addEventListener('keydown', this._keydownHandler)
     
     this.isListening = true
   }
@@ -162,8 +174,11 @@ class ShortcutManager {
    * 停止监听键盘事件
    */
   stopListening() {
-    // 注意：这里不实际移除监听器，因为其他组件可能也在使用
-    // 实际使用中，应该只在应用销毁时调用
+    if (this._keydownHandler) {
+      document.removeEventListener('keydown', this._keydownHandler)
+      this._keydownHandler = null
+    }
+    this.isListening = false
   }
   
   // ============ 私有方法 ============
@@ -283,13 +298,28 @@ class ShortcutManager {
     try {
       const saved = localStorage.getItem('netops-custom-shortcuts')
       if (saved) {
-        const customShortcuts = JSON.parse(saved)
-        // 这里需要应用自定义的快捷键
-        // 实际实现中，需要在 registerDefaults 之后应用这些自定义设置
+        this._pendingCustomShortcuts = JSON.parse(saved)
       }
     } catch (e) {
       console.error('[ShortcutManager] 加载自定义快捷键失败:', e)
     }
+  }
+  
+  /**
+   * 在 registerDefaults 之后应用自定义快捷键覆盖
+   */
+  applyCustomShortcuts() {
+    const custom = this._pendingCustomShortcuts
+    if (!custom) return
+    for (const original of Object.keys(custom)) {
+      const newShortcut = custom[original]
+      try {
+        this.updateShortcut(original, newShortcut)
+      } catch (e) {
+        console.warn(`[ShortcutManager] 应用自定义快捷键失败: ${original} -> ${newShortcut}`, e.message)
+      }
+    }
+    this._pendingCustomShortcuts = null
   }
 }
 

@@ -21,14 +21,33 @@
 import logger from '../utils/logger'
 
 /**
+ * 取当前用户名（统一口径）。
+ * 历史实现直读未赋值的全局 window.__CURRENT_USER__，导致 Electron 桌面路径恒落 'default' 桶，
+ * 与 polyfill / monitoring / portState / dataIngest 读取的 netops_user 形成双轨、数据隔离架空。
+ * 此处统一从 localStorage 的 netops_user（auth store 登录即写入）读取，与全工程其余模块对齐。
+ */
+function getCurrentUsername() {
+  try {
+    const raw = localStorage.getItem('netops_user')
+    if (raw) {
+      const u = JSON.parse(raw)
+      if (u && u.username) return u.username
+    }
+  } catch (e) {
+    // 解析失败时回落 default
+  }
+  return 'default'
+}
+
+/**
  * 从数据库加载数据
  * @param {string} dataType - 数据类型标识（如 'configs', 'stats'等）
  * @param {ref} stateRef - Vue ref对象
  */
 export async function loadFromDB(dataType, stateRef) {
   try {
-    const username = window.__CURRENT_USER__ || 'default'
-    
+    const username = getCurrentUsername()
+
     if (window.electronAPI) {
       const result = await window.electronAPI.dbJsonLoad({ userId: username, dataType })
       if (result?.success && result?.data !== null) {
@@ -43,7 +62,7 @@ export async function loadFromDB(dataType, stateRef) {
   
   // 降级到localStorage
   try {
-    const username = window.__CURRENT_USER__ || 'default'
+    const username = getCurrentUsername()
     const key = `netops_${dataType}_${username}`
     const saved = localStorage.getItem(key)
     if (saved) {
@@ -82,8 +101,9 @@ function toPlain(value) {
  * @param {any} data - 要保存的数据
  */
 export async function saveToDB(dataType, data) {
+  let dbOk = false
   try {
-    const username = window.__CURRENT_USER__ || 'default'
+    const username = getCurrentUsername()
 
     if (window.electronAPI) {
       await window.electronAPI.dbJsonSave({
@@ -91,20 +111,24 @@ export async function saveToDB(dataType, data) {
         dataType,
         data: toPlain(data)
       })
-      return { success: true }
+      dbOk = true
     }
   } catch (e) {
     logger.error(`[DBSync] 保存${dataType}到数据库失败:`, e)
   }
-  
-  // 同时保存到localStorage（备份 + Web兼容）
+
+  // 同时保存到localStorage（备份 + Web兼容）：
+  // Electron 下作为 DB 的本地备份（DB 读失败时回落）；Web 下作为唯一持久化。
+  // 不再在 DB 保存成功后提前 return，确保两条路径都执行备份分支。
   try {
-    const username = window.__CURRENT_USER__ || 'default'
+    const username = getCurrentUsername()
     const key = `netops_${dataType}_${username}`
     localStorage.setItem(key, JSON.stringify(data))
   } catch (e) {
     logger.error(`[DBSync] 保存${dataType}到localStorage失败:`, e)
+    // 仅当 DB 也未成功时才视为失败（Web 模式下 localStorage 是唯一存储）
+    if (!dbOk) return { success: false, error: e.message }
   }
-  
+
   return { success: true }
 }
