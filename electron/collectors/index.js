@@ -25,6 +25,8 @@ const mockCollector = require('./mockCollector')
 const evaluator = require('./evaluator')
 const retention = require('./retention')
 const { createSample, normalizeSample, toDbMetric, toDbPorts } = require('./sampleContract')
+// 首采自适应能力探测（P3）：产出每设备 OID mapping；本文件只负责「探测成功→固化写库」的链路。
+const capabilityProbe = require('./snmp/capabilityProbe')
 
 // 默认 DAO 单例：未注入时懒加载，便于引擎独立运行
 let _def = null
@@ -65,6 +67,7 @@ class CollectorEngine extends EventEmitter {
     this._prevStatus = new Map()   // deviceId -> 上一轮设备状态
     this._lastDbSig = new Map()    // deviceId -> 上次落库签名（写库节流）
     this._lastMetricsBroadcast = 0
+    this._capProbeAt = new Map()   // deviceId -> 上次能力探测尝试时间戳（离线设备节流重试）
 
     this._meta = {
       running: false, mode: 'snmp', startedAt: null, lastTickAt: null,
@@ -239,8 +242,11 @@ class CollectorEngine extends EventEmitter {
     try {
       let raw
       if (useSnmp) {
+        // 首采自适应能力探测：设备若无 snmpMapping，则探测并固化到 monitor_config，
+        // 使未手动配置映射的网络设备也能采到 CPU/内存/温度（P3 补齐首采固化缺口）。
+        await this._ensureSnmpMapping(device)
         // snmpCollector 签名为 collect(device, mapping, prevCounters)；引擎不持有 mapping，
-        // 这里不额外传参，走其缺省降级路径（仅采端口表 + 内部缓存做计数器差分）。
+        // 这里不额外传参，走其缺省路径（读取 device.monitor_config.snmpMapping 或内部缓存）。
         raw = await this._snmpCollector.collect(device)
       } else if (this._mode === 'snmp') {
         // 真实模式已声明，但 net-snmp 采集器未就绪：不得用 mock 顶替，报错走离线判定。
@@ -262,6 +268,40 @@ class CollectorEngine extends EventEmitter {
     sample.ts = sample.ts || this._metricDAO.localNow()
     this._prevSamples.set(id, sample)
     return sample
+  }
+
+  /**
+   * 首采自适应能力探测的「探测 + 固化」链路（P3 补齐）。
+   * 仅当设备 monitor_config 尚无 snmpMapping 时触发 capabilityProbe；探测成功后把
+   * mapping 合并写回 monitor_config.snmpMapping（经 deviceDAO 加密落库），并同步到
+   * 本次内存对象，使同轮 collect 即可受益。探测失败（设备离线等）不写库、按节流重试。
+   * @param {object} device
+   */
+  async _ensureSnmpMapping(device) {
+    const id = device && device.id
+    if (!id || !this._snmpCollector) return
+    const mc = (device.monitor_config && typeof device.monitor_config === 'object') ? device.monitor_config : {}
+    if (mc.snmpMapping) return // 已有映射（手动配置或已探测固化），不重复探测
+    // 节流：探测失败的设备 5 分钟内不重复探测，避免对离线/无 SNMP 设备每轮狂打请求
+    const last = this._capProbeAt.get(id) || 0
+    if (Date.now() - last < 5 * 60 * 1000) return
+    this._capProbeAt.set(id, Date.now())
+    try {
+      const result = await capabilityProbe.probe(device, {})
+      if (!result || !result.ok) return // 探测失败（设备离线/无响应），下轮重试
+      const mapping = result.mapping
+      if (!mapping) return
+      // 合并写入，避免覆盖阈值/凭据等其它 monitor_config 字段
+      const merged = Object.assign({}, mc, { snmpMapping: mapping })
+      if (this._deviceDAO && typeof this._deviceDAO.update === 'function') {
+        this._deviceDAO.update(id, { monitor_config: merged })
+      }
+      // 同步本次内存对象，使本轮 collect 即生效（无需等下一轮重新 findAll）
+      if (!device.monitor_config) device.monitor_config = {}
+      device.monitor_config.snmpMapping = mapping
+    } catch (e) {
+      this._recordError(e, id)
+    }
   }
 
   _persist(samples) {
