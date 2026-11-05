@@ -26,7 +26,8 @@ const METRIC_FIELD_MAP = {
   memUsed: 'mem_used',
   memTotal: 'mem_total',
   tempC: 'temp_c',
-  status: 'status'
+  status: 'status',
+  isMock: 'is_mock'
 }
 
 // 端口字段 -> port_stats 列名
@@ -38,7 +39,8 @@ const PORT_FIELD_MAP = {
   inOctets: 'in_octets',
   outOctets: 'out_octets',
   inRateBps: 'in_rate_bps',
-  outRateBps: 'out_rate_bps'
+  outRateBps: 'out_rate_bps',
+  isMock: 'is_mock'
 }
 
 const VALID_STATUS = ['online', 'offline', 'warning', 'critical']
@@ -63,7 +65,8 @@ function normalizePort(p) {
     inOctets: clamp(p.inOctets, 0, Number.MAX_SAFE_INTEGER),
     outOctets: clamp(p.outOctets, 0, Number.MAX_SAFE_INTEGER),
     inRateBps: clamp(p.inRateBps, 0, Number.MAX_SAFE_INTEGER),
-    outRateBps: clamp(p.outRateBps, 0, Number.MAX_SAFE_INTEGER)
+    outRateBps: clamp(p.outRateBps, 0, Number.MAX_SAFE_INTEGER),
+    isMock: p.isMock ? 1 : 0
   }
 }
 
@@ -93,6 +96,7 @@ function normalizeSample(s) {
     memTotal: clamp(s.memTotal, 0, Number.MAX_SAFE_INTEGER),
     tempC: clamp(s.tempC, -40, 120),
     status,
+    isMock: s.isMock ? 1 : 0,
     ports
   }
 }
@@ -110,6 +114,7 @@ function createSample(deviceId, partial) {
     memTotal: p.memTotal == null ? null : p.memTotal,
     tempC: p.tempC == null ? null : p.tempC,
     status: p.status,
+    isMock: p.isMock ? 1 : 0,
     ports: p.ports
   })
 }

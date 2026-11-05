@@ -49,7 +49,7 @@ class CollectorEngine extends EventEmitter {
     this._alertDAO = null
     this._snmpCollector = null
     this._broadcast = null
-    this._mode = 'mock'
+    this._mode = 'snmp'
     this._intervalMs = 30000
     this._concurrency = 8
 
@@ -67,7 +67,7 @@ class CollectorEngine extends EventEmitter {
     this._lastMetricsBroadcast = 0
 
     this._meta = {
-      running: false, mode: 'mock', startedAt: null, lastTickAt: null,
+      running: false, mode: 'snmp', startedAt: null, lastTickAt: null,
       tickCount: 0, deviceCount: 0, errorCount: 0, lastError: null
     }
   }
@@ -81,7 +81,7 @@ class CollectorEngine extends EventEmitter {
     this._alertDAO = options.alertDAO || def.alertDAO
     this._snmpCollector = options.snmpCollector || null
     this._broadcast = (typeof options.broadcast === 'function') ? options.broadcast : null
-    this._mode = (options.mode === 'snmp') ? 'snmp' : 'mock'
+    this._mode = (options.mode === 'mock') ? 'mock' : 'snmp'
     this._intervalMs = (Number.isFinite(options.intervalMs) && options.intervalMs > 0)
       ? options.intervalMs : 30000
     this._concurrency = (Number.isInteger(options.concurrency) && options.concurrency > 0)
@@ -133,7 +133,7 @@ class CollectorEngine extends EventEmitter {
   }
 
   setMode(mode) {
-    this._mode = (mode === 'snmp') ? 'snmp' : 'mock'
+    this._mode = (mode === 'mock') ? 'mock' : 'snmp'
     this._meta.mode = this._mode
   }
 
@@ -231,18 +231,20 @@ class CollectorEngine extends EventEmitter {
   async _collectOne(device) {
     const id = device.id
     const prev = this._prevSamples.get(id) || null
-    // 按 mode 选采集器；snmp 未注入则回退 mock
+    // 按 mode 选采集器：声明 snmp 但 snmp 模块未注入时，严禁静默回退到 mock，
+    // 而是抛出错误进入 catch，构造离线样本——避免「以为在采真实却跑着模拟」。
     const useSnmp = this._mode === 'snmp' && this._snmpCollector &&
       typeof this._snmpCollector.collect === 'function'
     let sample
     try {
       let raw
       if (useSnmp) {
-        // snmpCollector 签名为 collect(device, mapping, prevCounters)：第二参数是
-        // capabilityProbe 固化的 OID mapping、第三参数是计数器快照，均非 mock 的 prevState。
-        // 引擎不持有 mapping，这里不额外传参，走其缺省降级路径（仅采端口表 +
-        // 采集器内部缓存做计数器差分），避免把 prevSample 误当 mapping 导致 CPU/内存/温度漏采。
+        // snmpCollector 签名为 collect(device, mapping, prevCounters)；引擎不持有 mapping，
+        // 这里不额外传参，走其缺省降级路径（仅采端口表 + 内部缓存做计数器差分）。
         raw = await this._snmpCollector.collect(device)
+      } else if (this._mode === 'snmp') {
+        // 真实模式已声明，但 net-snmp 采集器未就绪：不得用 mock 顶替，报错走离线判定。
+        throw new Error('SNMP 采集器未就绪（net-snmp 模块缺失），无法以真实模式采集设备 ' + id)
       } else {
         raw = await mockCollector.collect(device, prev)
       }

@@ -1204,13 +1204,3 @@ button.is-loading::after {
   background: linear-gradient(90deg, var(--accent, #22d3ee), #6ee7ff);
   transition: width 0.25s ease;
 }
-
-/* 性能 HUD：右上角小条 */
-.fx-perfhud {
-  position: fixed; top: calc(var(--topbar-h, 56px) + 8px); right: 10px; z-index: 30;
-  padding: 5px 10px; font-size: 11px; line-height: 1.4; white-space: nowrap;
-  color: var(--text-dim, #8ba0b5);
-  background: var(--surface, rgba(16, 24, 36, 0.82));
-  border: 1px solid rgba(255, 255, 255, 0.08); border-radius: var(--r-sm, 6px);
-  pointer-events: none;
-}

@@ -399,26 +399,6 @@ export class LoadingProgress {
 }
 
 // ────────────────────────────────────────────────────────────
-// U-04 性能 HUD 增强：右上角显示着色 / 游览模式 + 帧时间
-// ────────────────────────────────────────────────────────────
-export class PerfHud {
-  constructor(app, domRoot) { this.app = app; this.domRoot = domRoot; this.el = null; }
-  _ensure() {
-    if (this.el) return;
-    this.el = el('div', 'fx-perfhud', '');
-    this.domRoot.appendChild(this.el);
-  }
-  update() {
-    if (!this.el) this._ensure();
-    const mode = (this.app.racks && this.app.racks.colorMode) || '-';
-    const tour = this.app.patrolActive ? '自动巡检' : (this.app.roamActive ? '第一人称' : '环绕');
-    const n = (this.app.racks && this.app.racks.racks) ? this.app.racks.racks.length : 0;
-    this.el.textContent = `着色 ${mode} · 游览 ${tour} · 机柜 ${n}`;
-  }
-  dispose() { if (this.el) this.el.remove(); }
-}
-
-// ────────────────────────────────────────────────────────────
 // U-05 触屏手势：确保触控缩放 / 单指旋转可用
 // ────────────────────────────────────────────────────────────
 export class TouchGestures {

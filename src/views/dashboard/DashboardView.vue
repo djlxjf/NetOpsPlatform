@@ -1,11 +1,14 @@
 <template>
   <!--
     数智机房（单一一级菜单入口）：
-      本容器在「3D 可视化大屏」与「设备监控中心」两个能力视图之间切换：
+      本容器在「3D 可视化大屏」与「设备监控大屏」两个能力视图之间切换：
         - 3D 可视化大屏 → DataCenterView initial-mode="monitor"，只读监控大屏
           （顶栏 / 统计 / 告警 / 动环 / 传感器）；与 /datacenter 机房规划（plan 可编辑态）互不影响。
-        - 设备监控中心 → MonitorCenterView，采集引擎控制、实时监控、7 天趋势、端口速率、
-          发现与批量纳管、OID 诊断、扩展通道、监控配置共 6 个功能页签。
+        - 设备监控大屏 → MonitorCenterView，真实数据监控中心：顶栏透明展示采集引擎真实模式
+          （snmp 真实采集 / mock 模拟）并含启动/停止入口；左侧设备列表来自 useDeviceStore
+          （按项目隔离）；右侧 el-tabs 含实时总览（DeviceRealtimePanel 经 useMetricsStore
+          拉取真实指标/历史/端口并实时推送）、OID 诊断、扩展通道、监控配置。
+          所有读数来自采集引擎落库的真实设备数据，无合成 / 占位 / 演示数据。
 
       视图真源是 URL query：/dashboard?view=screen（默认）与 /dashboard?view=monitor。
       ?view= 支持直接深链与浏览器前进/后退；旧路径 /monitor-center 由 router 以
@@ -31,7 +34,7 @@
         role="tab"
         :aria-selected="view === 'monitor'"
         @click="switchView('monitor')"
-      >设备监控中心</button>
+      >设备监控大屏</button>
     </div>
 
     <div class="dc-pane">

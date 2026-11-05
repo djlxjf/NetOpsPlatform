@@ -188,7 +188,7 @@ const emit = defineEmits(['update:modelValue'])
 function defaultConfig() {
   return {
     enabled: false,
-    mode: 'mock',
+    mode: 'snmp',
     snmpVersion: 'v2c',
     community: '',
     v3User: '',

@@ -27,7 +27,7 @@ import { BridgeDrawPanel } from './bridgeDrawPanel.js';
 import {
   AirflowFX, FloorHeatmapFX, MeasureTool, AlertBadges, DemoScenarios,
   ThemeSwitch, LedBreathing, EnterTransition, Onboarding, ShortcutHelp,
-  LoadingProgress, PerfHud, TouchGestures, DetailExport,
+  LoadingProgress, TouchGestures, DetailExport,
 } from './demoFx.js';
 // 值守人员 GLB 模型（?url 让 vite 复制资产并返回运行时地址，不内联进 bundle）
 import avatarModelUrl from '../assets/human.glb?url';
@@ -490,7 +490,6 @@ function _createApp(rootEl) {
         onboarding: new Onboarding(app, domRoot),
         help: new ShortcutHelp(app, domRoot),
         loading: new LoadingProgress(app, domRoot),
-        perfhud: new PerfHud(app, domRoot),
         touch: new TouchGestures(app),
         detailExport: new DetailExport(app, domRoot),
         // 桥架系统可视化（弱电 / 强电 / 配套三类一键显隐，路由由布局实时推导）
@@ -511,7 +510,6 @@ function _createApp(rootEl) {
       sm.addUpdate((dt) => {
         fx.airflow.update(dt);
         fx.led.update(dt);
-        fx.perfhud.update(dt);
         // 桥架：内部以 0.4s 防抖检查布局签名，全隐时直接返回（零开销）
         fx.bridge.update(dt);
       });

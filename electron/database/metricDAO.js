@@ -89,9 +89,9 @@ class MetricDAO {
     if (!samples || !samples.length) return 0
     const stmt = db.prepare(`
       INSERT INTO device_metrics
-        (device_id, ts, online, cpu_pct, mem_pct, mem_used, mem_total, temp_c, status)
+        (device_id, ts, online, cpu_pct, mem_pct, mem_used, mem_total, temp_c, status, is_mock)
       VALUES
-        (@device_id, @ts, @online, @cpu_pct, @mem_pct, @mem_used, @mem_total, @temp_c, @status)
+        (@device_id, @ts, @online, @cpu_pct, @mem_pct, @mem_used, @mem_total, @temp_c, @status, @is_mock)
     `)
     const run = db.transaction((rows) => {
       let n = 0
@@ -105,7 +105,8 @@ class MetricDAO {
           mem_used: s.mem_used == null ? null : s.mem_used,
           mem_total: s.mem_total == null ? null : s.mem_total,
           temp_c: s.temp_c == null ? null : s.temp_c,
-          status: s.status || (s.online ? 'online' : 'offline')
+          status: s.status || (s.online ? 'online' : 'offline'),
+          is_mock: s.is_mock == null ? 0 : (s.is_mock ? 1 : 0)
         })
         n++
       }
@@ -126,9 +127,9 @@ class MetricDAO {
     if (!ports || !ports.length) return 0
     const stmt = db.prepare(`
       INSERT INTO port_stats
-        (device_id, ts, if_index, if_name, oper_status, speed_bps, in_octets, out_octets, in_rate_bps, out_rate_bps)
+        (device_id, ts, if_index, if_name, oper_status, speed_bps, in_octets, out_octets, in_rate_bps, out_rate_bps, is_mock)
       VALUES
-        (@device_id, @ts, @if_index, @if_name, @oper_status, @speed_bps, @in_octets, @out_octets, @in_rate_bps, @out_rate_bps)
+        (@device_id, @ts, @if_index, @if_name, @oper_status, @speed_bps, @in_octets, @out_octets, @in_rate_bps, @out_rate_bps, @is_mock)
     `)
     const run = db.transaction((rows) => {
       let n = 0
@@ -143,7 +144,8 @@ class MetricDAO {
           in_octets: p.in_octets == null ? null : p.in_octets,
           out_octets: p.out_octets == null ? null : p.out_octets,
           in_rate_bps: p.in_rate_bps == null ? null : p.in_rate_bps,
-          out_rate_bps: p.out_rate_bps == null ? null : p.out_rate_bps
+          out_rate_bps: p.out_rate_bps == null ? null : p.out_rate_bps,
+          is_mock: p.is_mock == null ? 0 : (p.is_mock ? 1 : 0)
         })
         n++
       }
@@ -225,7 +227,7 @@ class MetricDAO {
     const db = this.getDB()
     if (bucket === 'raw') {
       return db.prepare(`
-        SELECT ts, online, cpu_pct, mem_pct, mem_used, mem_total, temp_c, status
+        SELECT ts, online, cpu_pct, mem_pct, mem_used, mem_total, temp_c, status, is_mock
         FROM device_metrics
         WHERE device_id = ? AND ts >= ? AND ts <= ?
         ORDER BY ts ASC

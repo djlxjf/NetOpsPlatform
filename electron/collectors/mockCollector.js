@@ -115,7 +115,8 @@ const mockCollector = {
       if (offline) {
         return {
           ifIndex, ifName, operStatus: 'down', speedBps,
-          inOctets: prevIn, outOctets: prevOut, inRateBps: 0, outRateBps: 0
+          inOctets: prevIn, outOctets: prevOut, inRateBps: 0, outRateBps: 0,
+          isMock: 1
         }
       }
 
@@ -145,7 +146,8 @@ const mockCollector = {
         operStatus: p.operStatus || 'up',
         speedBps,
         inOctets: nextIn, outOctets: nextOut,
-        inRateBps, outRateBps
+        inRateBps, outRateBps,
+        isMock: 1
       }
     })
 
@@ -158,6 +160,7 @@ const mockCollector = {
       memUsed: memPct * memTotal / 100,
       memTotal,
       tempC,
+      isMock: 1,
       ports
     }
 

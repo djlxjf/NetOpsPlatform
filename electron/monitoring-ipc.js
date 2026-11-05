@@ -53,7 +53,7 @@ const fail = (error) => ({ success: false, error: String(error && error.message 
 function defaultMonitorConfig(d) {
   return {
     enabled: true,
-    mode: 'mock',
+    mode: 'snmp',
     snmpVersion: 'v2c',
     snmpPort: 161,
     pollInterval: 30,
@@ -204,7 +204,7 @@ function registerMonitoringIpc(ctx) {
       const res = await eng.start({
         deviceDAO, metricDAO, alertDAO,
         snmpCollector: getSnmp(),
-        mode: (opts && opts.mode) || 'mock',
+        mode: (opts && opts.mode) || 'snmp',
         intervalMs: (opts && opts.intervalMs) || 30000,
         concurrency: (opts && opts.concurrency) || 8,
         broadcast

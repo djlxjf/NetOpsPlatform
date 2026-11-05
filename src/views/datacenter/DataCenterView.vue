@@ -914,7 +914,7 @@ async function loadMetricPanelData() {
     ])
     dcMetricPanel.latest = latestRes && latestRes.success ? latestRes.data : (latestRes && latestRes.data) || null
     dcMetricPanel.ports = portsRes && portsRes.success && Array.isArray(portsRes.data) ? portsRes.data : []
-    if (!dcMetricPanel.latest) dcMetricPanel.error = '暂无该设备的实时指标，请先在「数智机房 → 设备监控中心」启动采集引擎'
+    if (!dcMetricPanel.latest) dcMetricPanel.error = '暂无该设备的实时指标，请确认设备已纳入采集并正常上报'
   } catch (e) {
     dcMetricPanel.error = '指标读取失败：' + (e && e.message ? e.message : e)
   }

@@ -339,7 +339,7 @@ function toDevicePayload(r) {
     type: r?.type || 'other',
     model: r?.model || '',
     status: 'unknown',
-    monitor_config: { enabled: true, mode: 'mock' },
+    monitor_config: { enabled: true, mode: 'snmp' },
     // 保留推断依据与核实状态，避免把未核实结论写成确定事实
     identifyConfidence: r?.confidence ?? null,
     identifyUnverified: r?.lowConfidence === true,

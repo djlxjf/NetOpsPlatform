@@ -13,7 +13,7 @@ const routes = [
     meta: { title: '登录', requiresAuth: false }
   },
   {
-    // 数智机房内含两个能力视图：3D 只读大屏与设备监控中心，由 query.view 切换。
+    // 数智机房内含两个能力视图：3D 只读大屏与设备监控大屏，由 query.view 切换。
     path: '/dashboard',
     name: 'Dashboard',
     component: () => import('../views/dashboard/DashboardView.vue'),
@@ -27,7 +27,7 @@ const routes = [
   },
   {
     // 原独立监控菜单入口已并入「数智机房」：保留旧路径重定向，避免旧书签 / 外部链接 404。
-    // 登录门禁由目标 /dashboard 的 meta.requiresAuth 承担；监控能力由数智机房内的「设备监控中心」视图承载。
+    // 登录门禁由目标 /dashboard 的 meta.requiresAuth 承担；监控能力由数智机房内的「设备监控大屏」视图承载。
     path: '/monitor-center',
     name: 'MonitorCenter',
     redirect: '/dashboard?view=monitor'

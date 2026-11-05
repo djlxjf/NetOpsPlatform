@@ -388,6 +388,7 @@ class DatabaseManager {
         mem_total REAL,
         temp_c REAL,
         status TEXT DEFAULT 'online',
+        is_mock INTEGER DEFAULT 0,
         created_at TEXT DEFAULT CURRENT_TIMESTAMP,
         FOREIGN KEY (device_id) REFERENCES devices(id) ON DELETE CASCADE
       );
@@ -404,6 +405,7 @@ class DatabaseManager {
         out_octets REAL,
         in_rate_bps REAL,
         out_rate_bps REAL,
+        is_mock INTEGER DEFAULT 0,
         created_at TEXT DEFAULT CURRENT_TIMESTAMP,
         FOREIGN KEY (device_id) REFERENCES devices(id) ON DELETE CASCADE
       );
