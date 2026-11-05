@@ -181,7 +181,6 @@ const projectName = computed(() => {
 const navItems = computed(() => [
   { path: '/dashboard', label: '数智机房', icon: 'Monitor', badge: alertStore.unreadCount > 0 ? alertStore.unreadCount : null },
   { path: '/devices', label: '设备管理', icon: 'Cpu' },
-  { path: '/monitor-center', label: '全网监控', icon: 'TrendCharts' },
   { path: '/cabinets', label: '机柜管理', icon: 'Box' },
   { path: '/datacenter', label: '机房规划', icon: 'Grid' },
   { path: '/topology', label: '网络拓扑', icon: 'Share' },

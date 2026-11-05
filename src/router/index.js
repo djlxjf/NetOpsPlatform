@@ -13,6 +13,7 @@ const routes = [
     meta: { title: '登录', requiresAuth: false }
   },
   {
+    // 数智机房内含两个能力视图：3D 只读大屏与设备监控中心，由 query.view 切换。
     path: '/dashboard',
     name: 'Dashboard',
     component: () => import('../views/dashboard/DashboardView.vue'),
@@ -25,11 +26,11 @@ const routes = [
     meta: { title: '设备管理', icon: 'Server', requiresAuth: true }
   },
   {
-    // P4/P5：全网设备统一纳管 —— 采集引擎控制、实时监控、发现纳管、OID 诊断、扩展通道
+    // 原独立监控菜单入口已并入「数智机房」：保留旧路径重定向，避免旧书签 / 外部链接 404。
+    // 登录门禁由目标 /dashboard 的 meta.requiresAuth 承担；监控能力由数智机房内的「设备监控中心」视图承载。
     path: '/monitor-center',
     name: 'MonitorCenter',
-    component: () => import('../views/monitor/MonitorCenterView.vue'),
-    meta: { title: '全网监控', icon: 'TrendCharts', requiresAuth: true }
+    redirect: '/dashboard?view=monitor'
   },
   {
     path: '/cabinets',
