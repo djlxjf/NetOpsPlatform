@@ -468,6 +468,18 @@
         <button type="button" class="dc-mp-close" aria-label="关闭实时指标面板" @click="closeMetricPanel">×</button>
       </header>
 
+      <div v-if="dcMetricPanel.deviceList.length > 1" class="dc-mp-devs">
+        <button
+          v-for="d in dcMetricPanel.deviceList"
+          :key="d.deviceId"
+          type="button"
+          class="dc-mp-dev"
+          :class="{ 'is-active': d.deviceId === dcMetricPanel.deviceId }"
+          :title="d.deviceId"
+          @click="selectBoundDevice(d.deviceId)"
+        >{{ d.name }}</button>
+      </div>
+
       <div v-if="dcMetricPanel.loading" class="dc-mp-hint">读取中…</div>
       <div v-else-if="dcMetricPanel.error" class="dc-mp-hint is-warn">{{ dcMetricPanel.error }}</div>
       <template v-else-if="dcMetricPanel.latest">
@@ -835,6 +847,8 @@ const dcMetricPanel = reactive({
   rackId: null,
   deviceId: null,
   deviceName: '',
+  deviceList: [],   // 该机柜绑定的全部真实资产设备：[{ deviceId, name }]
+  latestMap: {},    // 批量预取缓存：{ deviceId: 最新指标 }
   latest: null,
   ports: [],
   error: '',
@@ -883,7 +897,7 @@ function scheduleStatusRefresh() {
   }, 800)
 }
 
-/** 机柜选中 → 找该柜绑定的真实资产设备 → 打开实时指标面板 */
+/** 机柜选中 → 列出该柜绑定的全部真实资产设备 → 打开实时指标面板（覆盖多设备，不再只取首台） */
 async function openMetricPanelForRack(rackId) {
   const api = window.electronAPI
   if (!api || !rackId || !dcApp || !dcApp.racks) return
@@ -892,31 +906,77 @@ async function openMetricPanelForRack(rackId) {
     ? rack.devices.filter((d) => d && (d.deviceId || d._assetSync))
     : []
   if (!bound.length) { dcMetricPanel.visible = false; return }
-  const target = bound[0]
-  const devId = target.deviceId || target.id
+  // 列出该机柜绑定的全部设备，移除原 bound[0] 仅看首台的局限
+  dcMetricPanel.deviceList = bound.map((d) => ({
+    deviceId: d.deviceId || d.id,
+    name: d.n || d.name || (d.deviceId || d.id)
+  }))
   dcMetricPanel.rackId = rackId
-  dcMetricPanel.deviceId = devId
-  dcMetricPanel.deviceName = target.n || target.name || devId
   dcMetricPanel.visible = true
   dcMetricPanel.loading = true
   dcMetricPanel.error = ''
-  await loadMetricPanelData()
-  dcMetricPanel.loading = false
+  // 批量预取该机柜全部绑定设备的最新指标（一次 IPC，覆盖所有设备）
+  const ids = dcMetricPanel.deviceList.map((d) => d.deviceId)
+  let map = {}
+  if (typeof api.metricsLatestBatch === 'function') {
+    try {
+      const res = await api.metricsLatestBatch(ids)
+      map = res && res.success ? (res.data || {}) : {}
+    } catch (e) { /* 失败则由 selectBoundDevice 单设备兜底 */ }
+  }
+  dcMetricPanel.latestMap = map
+  // 默认选中第一台（skipBatch=true：批量已取，无需重复请求）
+  await selectBoundDevice(dcMetricPanel.deviceList[0].deviceId, true)
+}
+
+/** 在机柜内切换要查看的绑定设备（覆盖该柜所有设备） */
+async function selectBoundDevice(devId, skipBatch) {
+  const api = window.electronAPI
+  const item = dcMetricPanel.deviceList.find((d) => d.deviceId === devId) || dcMetricPanel.deviceList[0]
+  if (!item) return
+  dcMetricPanel.deviceId = item.deviceId
+  dcMetricPanel.deviceName = item.name
+  dcMetricPanel.latest = dcMetricPanel.latestMap[item.deviceId] || null
+  dcMetricPanel.ports = []
+  dcMetricPanel.error = ''
+  dcMetricPanel.loading = true
+  try {
+    // 批量未覆盖该设备时，单设备补取最新指标
+    if (!skipBatch && typeof api !== 'undefined' && typeof api.metricsLatest === 'function') {
+      const r = await api.metricsLatest(item.deviceId)
+      if (r && r.success) dcMetricPanel.latestMap[item.deviceId] = r.data || null
+    }
+    dcMetricPanel.latest = dcMetricPanel.latestMap[item.deviceId] || null
+    const portsRes = typeof api !== 'undefined' && typeof api.metricsPorts === 'function'
+      ? await api.metricsPorts(item.deviceId) : null
+    dcMetricPanel.ports = portsRes && portsRes.success && Array.isArray(portsRes.data) ? portsRes.data : []
+    if (!dcMetricPanel.latest) dcMetricPanel.error = '暂无该设备的实时指标，请确认设备已纳入采集并正常上报'
+  } catch (e) {
+    dcMetricPanel.error = '指标读取失败：' + (e && e.message ? e.message : e)
+  } finally {
+    dcMetricPanel.loading = false
+  }
 }
 
 async function loadMetricPanelData() {
   const api = window.electronAPI
   if (!api || !dcMetricPanel.deviceId) return
+  dcMetricPanel.loading = true
+  dcMetricPanel.error = ''
   try {
     const [latestRes, portsRes] = await Promise.all([
       typeof api.metricsLatest === 'function' ? api.metricsLatest(dcMetricPanel.deviceId) : null,
       typeof api.metricsPorts === 'function' ? api.metricsPorts(dcMetricPanel.deviceId) : null
     ])
-    dcMetricPanel.latest = latestRes && latestRes.success ? latestRes.data : (latestRes && latestRes.data) || null
+    const latest = latestRes && latestRes.success ? latestRes.data : (latestRes && latestRes.data) || null
+    dcMetricPanel.latest = latest
+    if (latest) dcMetricPanel.latestMap[dcMetricPanel.deviceId] = latest
     dcMetricPanel.ports = portsRes && portsRes.success && Array.isArray(portsRes.data) ? portsRes.data : []
     if (!dcMetricPanel.latest) dcMetricPanel.error = '暂无该设备的实时指标，请确认设备已纳入采集并正常上报'
   } catch (e) {
     dcMetricPanel.error = '指标读取失败：' + (e && e.message ? e.message : e)
+  } finally {
+    dcMetricPanel.loading = false
   }
 }
 
@@ -925,6 +985,8 @@ function closeMetricPanel() {
   dcMetricPanel.latest = null
   dcMetricPanel.ports = []
   dcMetricPanel.error = ''
+  dcMetricPanel.deviceList = []
+  dcMetricPanel.latestMap = {}
 }
 
 /** 速率自适应格式化（bps → Kbps/Mbps/Gbps） */
@@ -2066,6 +2128,16 @@ onBeforeUnmount(() => {
   border-radius: 6px; background: transparent; color: #94a3b8; font-size: 17px; cursor: pointer;
 }
 .dc-mp-close:hover { color: #fff; border-color: rgba(34,211,238,.5); }
+.dc-mp-devs { display: flex; flex-wrap: wrap; gap: 6px; }
+.dc-mp-dev {
+  padding: 4px 10px; border: 1px solid rgba(148,163,184,.22); border-radius: 6px;
+  background: rgba(255,255,255,.03); color: #9fb3d1; font-size: 11px; cursor: pointer;
+  max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.dc-mp-dev:hover { color: #e2e8f0; border-color: rgba(34,211,238,.45); }
+.dc-mp-dev.is-active {
+  color: #0b1426; background: #67e8f9; border-color: #67e8f9; font-weight: 600;
+}
 .dc-mp-hint { padding: 14px 6px; color: #94a3b8; line-height: 1.6; }
 .dc-mp-hint.is-warn { color: #fbbf24; }
 .dc-mp-status { display: flex; align-items: center; gap: 7px; font-size: 12px; color: #cbd5e1; }

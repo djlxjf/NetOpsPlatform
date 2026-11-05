@@ -279,6 +279,7 @@ const api = {
   metricsLatest: (deviceId) => ipcRenderer.invoke('metrics-latest', { deviceId }),
   metricsHistory: (opts) => ipcRenderer.invoke('metrics-history', opts),
   metricsPorts: (deviceId) => ipcRenderer.invoke('metrics-ports', { deviceId }),
+  metricsLatestBatch: (deviceIds) => ipcRenderer.invoke('metrics-latest-batch', { deviceIds }),
 
   // P3：OID 试读诊断 / 能力探测
   oidProbe: (opts) => ipcRenderer.invoke('oid-probe', opts),

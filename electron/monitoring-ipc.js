@@ -285,6 +285,16 @@ function registerMonitoringIpc(ctx) {
     } catch (e) { return fail(e) }
   })
 
+  // 批量取多个设备最新指标（一次查询，覆盖一个机柜绑定的多台设备）
+  safeHandle('metrics-latest-batch', async (event, payload) => {
+    try {
+      const deviceIds = (payload && payload.deviceIds) || []
+      if (!Array.isArray(deviceIds) || !deviceIds.length) return ok({})
+      const rows = metricDAO.getLatestMetrics(deviceIds)
+      return ok(rows || {})
+    } catch (e) { return fail(e) }
+  })
+
   safeHandle('metrics-history', async (event, p) => {
     try {
       const opts = p || {}

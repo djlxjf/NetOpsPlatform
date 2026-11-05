@@ -134,6 +134,21 @@ export const useMetricsStore = defineStore('metrics', () => {
   }
 
   /**
+   * 批量加载多个设备的最新指标（一次 IPC）。
+   * 数智机房 3D 大屏中一个机柜可能绑定多台设备，打开面板时一次性取回全部，
+   * 用户切换设备无需再次请求。结果合并进 latestByDevice 缓存并返回 map。
+   * @param {string[]} deviceIds
+   * @returns {Object<string, object>|undefined} key=device_id
+   */
+  async function loadLatestBatch(deviceIds) {
+    const ids = Array.isArray(deviceIds) ? deviceIds.filter(Boolean) : []
+    if (!ids.length) return undefined
+    return invoke('metricsLatestBatch', [ids], '批量加载最新指标', (d) => {
+      if (d && typeof d === 'object') latestByDevice.value = { ...latestByDevice.value, ...d }
+    })
+  }
+
+  /**
    * 加载历史曲线，按时间跨度自动选桶：
    *   ≤2h → raw；≤24h → 5m；>24h → 1h
    */
@@ -486,7 +501,7 @@ export const useMetricsStore = defineStore('metrics', () => {
     syslogStatus, flowStatus, configBackups, configDiff,
     // actions
     refreshEngineStatus, startEngine, stopEngine, tickOnce, setMode,
-    loadLatest, loadHistory, loadPorts,
+    loadLatest, loadLatestBatch, loadHistory, loadPorts,
     runNetScan, runNetIdentify, enroll, syncToDc,
     runCapabilityProbe, runOidProbe,
     injectScenario, clearScenario,
